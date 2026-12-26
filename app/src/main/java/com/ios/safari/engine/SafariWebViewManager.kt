@@ -83,10 +83,21 @@ object VidrioEngine {
     private const val UBO_ID = "uBlock0@raymondhill.net"
     private const val UBO_URL = "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi"
     private var runtime: GeckoRuntime? = null
+    /** Our own built-in extension: the way into the pages for passwords and the reader. */
+    var pageExtension: GeckoResult<WebExtension>? = null
+        private set
 
     fun runtime(context: Context): GeckoRuntime = runtime ?: GeckoRuntime.create(context.applicationContext).also {
         runtime = it
         setUpBlocker(it)
+        pageExtension = it.webExtensionController
+            .ensureBuiltIn("resource://android/assets/vidrio-ext/", "vidrio@kuuzeeai.com")
+            .also { installed ->
+                installed.accept(
+                    { ext -> if (ext != null) it.webExtensionController.setAllowedInPrivateBrowsing(ext, true) },
+                    { error -> android.util.Log.e("Vidrio", "page extension failed", error) }
+                )
+            }
     }
 
     private fun setUpBlocker(runtime: GeckoRuntime) {
@@ -335,7 +346,44 @@ class SafariWebViewManager(
 
         session.promptDelegate = prompts(tabId)
         session.permissionDelegate = permissions()
+        VidrioEngine.pageExtension?.accept { ext ->
+            if (ext != null) session.webExtensionController
+                .setMessageDelegate(ext, pageMessages(tabId, isPrivate), "vidrio")
+        }
     }
+
+    private val ports = mutableMapOf<String, WebExtension.Port>()
+    private val pending = mutableMapOf<Int, (String?) -> Unit>()
+    private var lastRequest = 0
+    private val replies = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun pageMessages(tabId: String, isPrivate: Boolean) = object : WebExtension.MessageDelegate {
+        override fun onConnect(port: WebExtension.Port) {
+            if (!port.sender.isTopLevel) return
+            ports[tabId] = port
+            port.setDelegate(object : WebExtension.PortDelegate {
+                override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                    val data = message as? org.json.JSONObject ?: return
+                    when (data.optString("type")) {
+                        "result" -> pending.remove(data.optInt("id"))?.invoke(data.optString("value"))
+                        "password" -> {
+                            val origin = Uri.parse(port.sender.url)
+                            if (origin.scheme == "https") callbacks.onPasswordMessage(
+                                tabId, origin, data.optString("message"), isPrivate
+                            )
+                        }
+                    }
+                }
+
+                override fun onDisconnect(port: WebExtension.Port) {
+                    if (ports[tabId] === port) ports.remove(tabId)
+                }
+            })
+            port.postMessage(org.json.JSONObject().put("once", true).put("js", PasswordScripts.WATCH_JS))
+        }
+    }
+
+    fun currentUrl(tabId: String): String? = tabUrls[tabId]
 
     /** Moves the page to a view over the whole window and gives it back on the way out. */
     private fun showFullscreen(tabId: String, session: GeckoSession) {
@@ -584,8 +632,43 @@ class SafariWebViewManager(
     // Not ported to the new engine yet: these need a helper extension to run code in the page
     fun setZoom(tabId: String, percent: Int) {}
     fun countOnPage(tabId: String, query: String, onResult: (Int) -> Unit) = onResult(0)
-    fun evaluate(tabId: String, script: String, onResult: (String?) -> Unit) = onResult(null)
-    fun extractReaderArticle(tabId: String, onResult: (ReaderArticle?) -> Unit) = onResult(null)
+    /** Like WebView's evaluateJavascript: the result arrives as JSON, or null if the page can't answer. */
+    fun evaluate(tabId: String, script: String, onResult: (String?) -> Unit) {
+        val port = ports[tabId] ?: return onResult(null)
+        val id = ++lastRequest
+        pending[id] = onResult
+        port.postMessage(org.json.JSONObject().put("id", id).put("js", script))
+        replies.postDelayed({ pending.remove(id)?.invoke(null) }, 5000L)
+    }
+
+    fun extractReaderArticle(tabId: String, onResult: (ReaderArticle?) -> Unit) {
+        evaluate(tabId, SafariScripts.EXTRACT_READER_ARTICLE_JS) { raw ->
+            onResult(runCatching { parseArticle(tabId, raw!!) }.getOrNull())
+        }
+    }
+
+    private fun parseArticle(tabId: String, raw: String): ReaderArticle {
+        // The result is a JSON string literal that holds the article's JSON
+        val text = org.json.JSONTokener(raw).nextValue() as? String ?: raw
+        val obj = org.json.JSONObject(text)
+        val array = obj.optJSONArray("blocks")
+        val blocks = (0 until (array?.length() ?: 0)).map { i ->
+            val block = array!!.getJSONObject(i)
+            com.ios.safari.data.ReaderBlock(
+                type = block.optString("type", "p"),
+                text = block.optString("text", ""),
+                src = block.optString("src", "")
+            )
+        }
+        return ReaderArticle(
+            title = obj.optString("title", "").ifBlank { tabTitles[tabId] ?: "Article" },
+            byline = obj.optString("byline", ""),
+            siteName = obj.optString("siteName", ""),
+            heroImage = obj.optString("heroImage", ""),
+            readMinutes = obj.optInt("readMinutes", 1).coerceAtLeast(1),
+            blocks = blocks
+        )
+    }
     fun setDistractionControl(tabId: String, enabled: Boolean) {}
     fun animateHideDistraction(tabId: String) {}
     fun clearHiddenDistractions(tabId: String) {}
