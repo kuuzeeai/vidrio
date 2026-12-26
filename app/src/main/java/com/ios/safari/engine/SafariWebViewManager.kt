@@ -380,6 +380,8 @@ class SafariWebViewManager(
                 }
             })
             port.postMessage(org.json.JSONObject().put("once", true).put("js", PasswordScripts.WATCH_JS))
+            val zoom = callbacks.getZoomForHost(BrowserUtils.extractHost(tabUrls[tabId].orEmpty()))
+            if (zoom != 100) setZoom(tabId, zoom)
         }
     }
 
@@ -624,7 +626,9 @@ class SafariWebViewManager(
     }
 
     // Not ported to the new engine yet: these need a helper extension to run code in the page
-    fun setZoom(tabId: String, percent: Int) {}
+    fun setZoom(tabId: String, percent: Int) {
+        evaluate(tabId, "document.documentElement.style.zoom='$percent%'") {}
+    }
     fun countOnPage(tabId: String, query: String, onResult: (Int) -> Unit) = onResult(0)
     /** Like WebView's evaluateJavascript: the result arrives as JSON, or null if the page can't answer. */
     fun evaluate(tabId: String, script: String, onResult: (String?) -> Unit) {
@@ -666,7 +670,9 @@ class SafariWebViewManager(
     fun setDistractionControl(tabId: String, enabled: Boolean) {}
     fun animateHideDistraction(tabId: String) {}
     fun clearHiddenDistractions(tabId: String) {}
-    fun printCurrentPage(tabId: String, jobName: String) {}
+    fun printCurrentPage(tabId: String, jobName: String) {
+        sessions[tabId]?.printPageContent()
+    }
     fun refreshPageEnhancements(tabId: String) {}
 
     fun getSslDetails(tabId: String, url: String): SslDetails {
