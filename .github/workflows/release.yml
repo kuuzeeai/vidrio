@@ -1,8 +1,8 @@
-name: Publish release
+name: Compilar APK
 on:
   push:
     branches: [main]
-    paths: ["releases/*.apk", ".github/workflows/release.yml"]
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 permissions:
   contents: write
@@ -11,11 +11,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > app/vidrio.jks
+          gradle assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk vidrio.apk
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          apk=$(ls releases/Safari-*.apk | sort -V | tail -1)
-          v=${apk#releases/Safari-}
-          v=${v%.apk}
-          gh release view "v$v" >/dev/null 2>&1 && exit 0
-          gh release create "v$v" "$apk" --title "Safari For Android v$v" --generate-notes --latest
+        run: gh release create "v${{ github.run_number }}" vidrio.apk --title "Vidrio v${{ github.run_number }}" --latest

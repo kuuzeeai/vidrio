@@ -10,7 +10,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.safari.browser"
+        applicationId = "com.kuuzeeai.vidrio"
         minSdk = 26
         targetSdk = 35
         versionCode = 46
@@ -24,10 +24,10 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file("safari-release.jks")
-            storePassword = System.getenv("SAFARI_KEYSTORE_PASS") ?: "safari2026"
-            keyAlias = System.getenv("SAFARI_KEY_ALIAS") ?: "safari"
-            keyPassword = System.getenv("SAFARI_KEY_PASS") ?: "safari2026"
+            storeFile = file("vidrio.jks")
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = "vidrio"
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
