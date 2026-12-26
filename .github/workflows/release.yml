@@ -2,7 +2,7 @@ name: Compilar APK
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
+    paths-ignore: ["**.md", "docs/**", "prueba/**", ".github/**"]
   workflow_dispatch:
 permissions:
   contents: write
