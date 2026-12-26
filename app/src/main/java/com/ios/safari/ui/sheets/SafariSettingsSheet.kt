@@ -79,7 +79,7 @@ fun SafariSettingsSheetContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Spacer(Modifier.width(44.dp))
-            Text("Safari Settings", style = SafariTypography.headline.copy(fontSize = 17.sp), color = colors.label)
+            Text("Vidrio Settings", style = SafariTypography.headline.copy(fontSize = 17.sp), color = colors.label)
             Box(
                 modifier = Modifier
                     .size(34.dp)
@@ -105,7 +105,7 @@ fun SafariSettingsSheetContent(
                 ) {
                     SafariCompassLogo(size = 58.dp)
                     Spacer(Modifier.height(8.dp))
-                    Text("Safari for Android", style = SafariTypography.title3, color = colors.label)
+                    Text("Vidrio", style = SafariTypography.title3, color = colors.label)
                     Text("iOS 27.3 • Liquid Glass Edition (${BuildConfig.VERSION_NAME})", style = SafariTypography.caption, color = colors.secondaryLabel)
                 }
             }
@@ -532,7 +532,7 @@ fun SafariSettingsSheetContent(
             item {
                 IosInsetGroup(
                     header = "About",
-                    footer = "An unofficial project, not made by or affiliated with Apple. Safari is a trademark of Apple Inc."
+                    footer = "Based on Safari for Android (MIT). An unofficial project, not made by or affiliated with Apple. Safari is a trademark of Apple Inc."
                 ) {
                     IosRow(title = "Made by GadgetCue", subtitle = "Version ${BuildConfig.VERSION_NAME}")
                     IosDivider()

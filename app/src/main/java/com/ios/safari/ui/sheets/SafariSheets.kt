@@ -387,7 +387,7 @@ fun PageMenuSheetContent(
                 )
                 IosDivider(startIndent = 48.dp)
                 IosRow(
-                    title = "Safari Settings",
+                    title = "Vidrio Settings",
                     leadingIcon = SafariIcon.Gear,
                     leadingIconTint = colors.secondaryLabel,
                     showChevron = true,
@@ -1275,7 +1275,7 @@ fun ClearHistorySheetContent(
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         SheetHeader(title = "Clear History", onTrailingClick = onDismiss)
         Text(
-            "Clearing removes history, cookies, and other browsing data from Safari.",
+            "Clearing removes history, cookies, and other browsing data from Vidrio.",
             style = SafariTypography.footnote,
             color = colors.secondaryLabel,
             modifier = Modifier.padding(horizontal = 8.dp)

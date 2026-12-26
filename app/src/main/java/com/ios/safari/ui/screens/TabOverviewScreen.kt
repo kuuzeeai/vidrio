@@ -490,7 +490,7 @@ fun TabOverviewScreen(
                                                 text = {
                                                     Column(Modifier.padding(vertical = 6.dp)) {
                                                         Text("Automatically Create Topics", color = colors.label)
-                                                        Text("Safari groups related tabs into topics.", style = SafariTypography.caption, color = colors.secondaryLabel)
+                                                        Text("Vidrio groups related tabs into topics.", style = SafariTypography.caption, color = colors.secondaryLabel)
                                                     }
                                                 },
                                                 onClick = { onAutoTopics(true); showOrganise = false }

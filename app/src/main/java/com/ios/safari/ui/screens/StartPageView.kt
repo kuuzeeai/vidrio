@@ -158,7 +158,7 @@ fun StartPageView(
                             elevation = 6.dp
                         ) {
                             Text(
-                                text = "Safari won’t remember the pages you visited, your search history, or your AutoFill information after you close a tab. Known trackers are automatically blocked from loading.",
+                                text = "Vidrio won’t remember the pages you visited, your search history, or your AutoFill information after you close a tab. Known trackers are automatically blocked from loading.",
                                 style = SafariTypography.subheadline,
                                 color = Color(0xCCEBEBF5),
                                 modifier = Modifier.padding(16.dp)
@@ -359,9 +359,9 @@ fun StartPageView(
                                 Spacer(Modifier.width(14.dp))
                                 Text(
                                     text = if (trackersBlocked == 0) {
-                                        "In the last seven days, Safari has kept trackers from profiling you."
+                                        "In the last seven days, Vidrio has kept trackers from profiling you."
                                     } else {
-                                        "In the last seven days, Safari has prevented $trackersBlocked trackers from profiling you."
+                                        "In the last seven days, Vidrio has prevented $trackersBlocked trackers from profiling you."
                                     },
                                     style = SafariTypography.footnote,
                                     color = colors.secondaryLabel,

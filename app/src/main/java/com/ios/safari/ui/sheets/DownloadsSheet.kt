@@ -55,7 +55,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** How long finished entries stay in the list, as in iOS Settings. The files are never touched. */
-val downloadCleanupChoices = listOf("manual" to "Manually", "day" to "After One Day", "exit" to "When Safari Closes", "done" to "Upon Completion")
+val downloadCleanupChoices = listOf("manual" to "Manually", "day" to "After One Day", "exit" to "When Vidrio Closes", "done" to "Upon Completion")
 
 /** Safari's download list: progress with a stop button, tap to open, swipe to remove, hold for more. */
 @Composable
@@ -95,7 +95,7 @@ fun DownloadsSheetContent(
                         SafariGlyph(SafariIcon.Download, colors.tertiaryLabel, size = 48.dp)
                         Spacer(Modifier.height(12.dp))
                         Text("No Downloads", style = SafariTypography.title3, color = colors.label)
-                        Text("Files you download in Safari will appear here.", style = SafariTypography.footnote, color = colors.secondaryLabel)
+                        Text("Files you download in Vidrio will appear here.", style = SafariTypography.footnote, color = colors.secondaryLabel)
                     }
                 }
             }

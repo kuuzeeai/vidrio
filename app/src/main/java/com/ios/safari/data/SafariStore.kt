@@ -156,7 +156,7 @@ class SafariStore(private val context: Context) {
             ),
             ReadingListItem(
                 id = "rl_safari_guide",
-                title = "Explore Safari Privacy",
+                title = "Explore Vidrio Privacy",
                 url = "https://www.apple.com/safari/",
                 excerpt = "Intelligent Tracking Prevention, Privacy Report, and Distraction Control."
             )

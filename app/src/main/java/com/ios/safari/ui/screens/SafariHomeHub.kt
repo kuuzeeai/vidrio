@@ -988,7 +988,7 @@ private fun ReadingListReferenceContent(
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(rl.title, style = SafariTypography.headline, color = colors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(BrowserUtils.formatDisplayDomain(rl.url), style = SafariTypography.caption, color = colors.secondaryLabel)
-                                    Text(rl.excerpt.ifBlank { "Saved for offline reading in Safari." }, style = SafariTypography.footnote, color = colors.secondaryLabel, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(rl.excerpt.ifBlank { "Saved for offline reading in Vidrio." }, style = SafariTypography.footnote, color = colors.secondaryLabel, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     SafariGlyph(if (rl.isRead) SafariIcon.Check else SafariIcon.Eye, colors.accent, size = 16.dp, modifier = Modifier.clickable { onToggleRead(rl.id) })
