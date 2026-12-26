@@ -155,6 +155,8 @@ class SafariWebViewManager(
         webViews[tabId]?.let { return it }
         val session = sessions[tabId] ?: newSession(tabId, isPrivate, desktopMode).also { it.open(runtime) }
         val view = GeckoView(context)
+        // Without the activity, GeckoView silently ignores printing
+        view.setActivityContextDelegate { context }
         view.coverUntilFirstPaint(
             if (callbacks.isDarkModeEffective()) android.graphics.Color.BLACK else android.graphics.Color.WHITE
         )
