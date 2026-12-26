@@ -92,6 +92,9 @@ class SafariController(
     var findActiveMatch by mutableIntStateOf(0)
     var findTotalMatches by mutableIntStateOf(0)
 
+    /** A page video owns the window: the page covers the browser's bars. */
+    var pageFullscreen by mutableStateOf(false)
+
     // Reader mode
     var readerArticle by mutableStateOf<ReaderArticle?>(null)
     var isLoadingReader by mutableStateOf(false)

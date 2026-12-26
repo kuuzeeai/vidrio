@@ -387,13 +387,9 @@ class SafariWebViewManager(
 
     /** Moves the page to a view over the whole window and gives it back on the way out. */
     private fun showFullscreen(tabId: String, session: GeckoSession) {
-        val page = webViews[tabId] ?: return
-        val holder = page.parent as? android.view.ViewGroup ?: return
-        // The same view moves, session and all: handing the session to another view ends fullscreen
-        holder.removeView(page)
-        callbacks.onShowFullscreenVideo(page, WebChromeClient.CustomViewCallback {
-            (page.parent as? android.view.ViewGroup)?.removeView(page)
-            holder.addView(page, android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+        // The page stays where it is and the browser hides around it; the empty view is never seen
+        val placeholder = View(context).apply { visibility = View.GONE }
+        callbacks.onShowFullscreenVideo(placeholder, WebChromeClient.CustomViewCallback {
             if (sessions[tabId] === session) session.exitFullScreen()
         })
     }

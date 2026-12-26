@@ -63,6 +63,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ios.safari.data.BookmarkItem
@@ -328,6 +329,8 @@ fun SafariBrowserApp(
                     .fillMaxSize()
                     .onSizeChanged { pageWidthPx = it.width.toFloat() }
                     .graphicsLayer { translationX = tabSwipe.value }
+                    // Above the bars while a video is full screen; the page itself never moves
+                    .zIndex(if (controller.pageFullscreen) 1f else 0f)
             ) {
             // 1. Primary Content Area: Dedicated sibling View for pure Compose live blur (zero WebView flashing!)
             if (activeTab.isStartPage) {
@@ -419,14 +422,14 @@ fun SafariBrowserApp(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(colors.background)
-                            .statusBarsPadding()
-                            .let { if (isVerticalLayout) it.padding(start = railPad) else it }
+                            .let { if (controller.pageFullscreen) it else it.statusBarsPadding() }
+                            .let { if (isVerticalLayout && !controller.pageFullscreen) it.padding(start = railPad) else it }
                     ) {
                         AndroidView(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(
-                                    top = if (isTopLayout && !controller.isBarCompacted) 60.dp else 0.dp
+                                    top = if (isTopLayout && !controller.isBarCompacted && !controller.pageFullscreen) 60.dp else 0.dp
                                 ),
                             factory = { ctx ->
                                 val wv = controller.webViewManager.getOrCreateWebView(

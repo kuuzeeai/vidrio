@@ -237,6 +237,7 @@ class MainActivity : FragmentActivity() {
         }
         customVideoView = view
         customVideoCallback = callback
+        controller.pageFullscreen = true
         val decor = window.decorView as ViewGroup
         decor.addView(
             view,
@@ -245,8 +246,8 @@ class MainActivity : FragmentActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
-        // GeckoView keeps the page's own controls; the screen follows the phone's rotation
-        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        // GeckoView keeps the page's own controls; videos play in landscape
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         onBackPressedDispatcher.addCallback(this, fullscreenBack)
         fullscreenBack.isEnabled = true
         androidx.core.view.WindowInsetsControllerCompat(window, decor).apply {
@@ -289,6 +290,7 @@ class MainActivity : FragmentActivity() {
         videoControls?.let { decor.removeView(it) }
         videoControls = null
         fullscreenBack.remove()
+        controller.pageFullscreen = false
         customVideoView?.let { decor.removeView(it) }
         customVideoView = null
         customVideoCallback?.onCustomViewHidden()
