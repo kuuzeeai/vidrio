@@ -388,15 +388,13 @@ class SafariWebViewManager(
     /** Moves the page to a view over the whole window and gives it back on the way out. */
     private fun showFullscreen(tabId: String, session: GeckoSession) {
         val page = webViews[tabId] ?: return
-        val full = GeckoView(context)
-        page.releaseSession()
-        full.setSession(session)
-        callbacks.onShowFullscreenVideo(full, WebChromeClient.CustomViewCallback {
-            full.releaseSession()
-            if (sessions[tabId] === session) {
-                page.setSession(session)
-                session.exitFullScreen()
-            }
+        val holder = page.parent as? android.view.ViewGroup ?: return
+        // The same view moves, session and all: handing the session to another view ends fullscreen
+        holder.removeView(page)
+        callbacks.onShowFullscreenVideo(page, WebChromeClient.CustomViewCallback {
+            (page.parent as? android.view.ViewGroup)?.removeView(page)
+            holder.addView(page, android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            if (sessions[tabId] === session) session.exitFullScreen()
         })
     }
 
