@@ -1,60 +1,40 @@
 package com.ios.safari.engine
 
 import android.Manifest
-import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.net.Uri
-import android.net.http.SslError
 import android.os.Build
 import android.os.Environment
-import android.os.Handler
-import android.os.Looper
-import android.os.Message
-import android.print.PrintAttributes
-import android.print.PrintManager
 import android.view.View
-import android.webkit.CookieManager
-import android.webkit.DownloadListener
-import android.webkit.GeolocationPermissions
-import android.webkit.JavascriptInterface
-import android.webkit.JsPromptResult
-import android.webkit.JsResult
-import android.webkit.PermissionRequest
-import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.webkit.WebStorage
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.core.content.ContextCompat
-import androidx.webkit.ProfileStore
-import androidx.webkit.WebSettingsCompat
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import com.ios.safari.data.ContextMenuTarget
 import com.ios.safari.data.DownloadItem
 import com.ios.safari.data.JsDialogRequest
 import com.ios.safari.data.ReaderArticle
-import com.ios.safari.data.ReaderBlock
 import com.ios.safari.data.SafariSettings
 import com.ios.safari.data.SslDetails
 import com.ios.safari.util.BrowserUtils
-import org.json.JSONObject
-import java.io.ByteArrayInputStream
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoRuntimeSettings
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.StorageController
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebResponse
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 data class TabLiveState(
     val progress: Float = 0f,
@@ -95,22 +75,57 @@ interface SafariWebViewCallbacks {
     fun onHideFullscreenVideo()
     fun onFindMatchUpdated(activeMatchOrdinal: Int, numberOfMatches: Int, isDone: Boolean)
     fun onDistractionSelectorPicked(selector: String)
-    /** A message from the sign-in watcher. [origin] comes from WebView itself, not from the page. */
     fun onPasswordMessage(tabId: String, origin: Uri, message: String, isPrivate: Boolean) {}
+}
+
+/** The one Firefox engine of the process, with uBlock Origin on by default. */
+object VidrioEngine {
+    private const val UBO_ID = "uBlock0@raymondhill.net"
+    private const val UBO_URL = "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi"
+    private var runtime: GeckoRuntime? = null
+
+    fun runtime(context: Context): GeckoRuntime = runtime ?: GeckoRuntime.create(context.applicationContext).also {
+        runtime = it
+        setUpBlocker(it)
+    }
+
+    private fun setUpBlocker(runtime: GeckoRuntime) {
+        val controller = runtime.webExtensionController
+        controller.setPromptDelegate(object : org.mozilla.geckoview.WebExtensionController.PromptDelegate {
+            override fun onInstallPromptRequest(
+                extension: WebExtension,
+                permissions: Array<out String>,
+                origins: Array<out String>,
+                dataCollectionPermissions: Array<out String>
+            ): GeckoResult<WebExtension.PermissionPromptResponse> =
+                GeckoResult.fromValue(WebExtension.PermissionPromptResponse(true, true, false))
+        })
+        controller.list().accept { list ->
+            val ubo = list?.firstOrNull { it.id == UBO_ID }
+            if (ubo == null) {
+                controller.install(UBO_URL).accept(
+                    { ext -> if (ext != null) controller.setAllowedInPrivateBrowsing(ext, true) },
+                    { error -> android.util.Log.e("Vidrio", "uBlock install failed", error) }
+                )
+            } else {
+                controller.update(ubo).accept({ }, { })
+            }
+        }
+    }
 }
 
 class SafariWebViewManager(
     private val context: Context,
     private val callbacks: SafariWebViewCallbacks
 ) {
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val webViews = mutableMapOf<String, WebView>()
-    private val privateTabIds = mutableSetOf<String>()
-    private var privateProfilePrepared = false
-    // Read by WebView's network threads as well as the main thread
-    private val tabUrls = ConcurrentHashMap<String, String>()
-    private val tabTrackerCounts = ConcurrentHashMap<String, Int>()
-    private val sslErrors = mutableMapOf<String, Boolean>()
+    private val sessions = mutableMapOf<String, GeckoSession>()
+    private val webViews = mutableMapOf<String, GeckoView>()
+    private val tabUrls = mutableMapOf<String, String>()
+    private val tabTitles = mutableMapOf<String, String>()
+    private val security = mutableMapOf<String, GeckoSession.ProgressDelegate.SecurityInformation>()
+    private val scrollDeltaFrom = mutableMapOf<String, Int>()
+    /** Windows opened by pages, mapped to the tab that opened each. */
+    private val popupOpeners = HashMap<String, String>()
 
     val liveStates = mutableStateMapOf<String, TabLiveState>()
     val thumbnails = mutableStateMapOf<String, Bitmap>()
@@ -119,831 +134,407 @@ class SafariWebViewManager(
     val scrollPositions = mutableStateMapOf<String, Int>()
 
     companion object {
-        private const val PRIVATE_PROFILE = "safari_private"
         const val MOBILE_USER_AGENT =
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"
-        const val DESKTOP_USER_AGENT =
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
+            "Mozilla/5.0 (Android 14; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0"
     }
 
-    fun getOrCreateWebView(tabId: String, isPrivate: Boolean, desktopMode: Boolean): WebView {
-        webViews[tabId]?.let { existing ->
-            // A pop-up keeps the name it started with for as long as it lives
-            if (tabId !in popupOpeners) applySettingsToWebView(existing, isPrivate, desktopMode)
-            return existing
-        }
-        val wv = createWebView(tabId, isPrivate, desktopMode)
-        webViews[tabId] = wv
-        return wv
+    private val runtime: GeckoRuntime get() = VidrioEngine.runtime(context)
+
+    fun getOrCreateWebView(tabId: String, isPrivate: Boolean, desktopMode: Boolean): GeckoView {
+        webViews[tabId]?.let { return it }
+        val session = sessions[tabId] ?: newSession(tabId, isPrivate, desktopMode).also { it.open(runtime) }
+        val view = GeckoView(context)
+        view.coverUntilFirstPaint(
+            if (callbacks.isDarkModeEffective()) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        )
+        view.setSession(session)
+        webViews[tabId] = view
+        return view
     }
 
-    /** Windows opened by pages, mapped to the tab that opened each. */
-    private val popupOpeners = HashMap<String, String>()
+    fun getExistingWebView(tabId: String): GeckoView? = webViews[tabId]
 
-    fun getExistingWebView(tabId: String): WebView? = webViews[tabId]
-
-    private val hasPrivateProfile: Boolean
-        get() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
-
-    /** Gives a private WebView its own cookies, storage and cache. Must run before the WebView is used. */
-    private fun usePrivateProfile(webView: WebView) {
-        if (!hasPrivateProfile) return
-        if (!privateProfilePrepared) {
-            privateProfilePrepared = true
-            try {
-                // Left behind if the app was killed with private tabs open
-                ProfileStore.getInstance().deleteProfile(PRIVATE_PROFILE)
-            } catch (_: IllegalStateException) {
-                wipePrivateProfile()
-            }
+    /** Loads the tab's address the first time its page is shown. */
+    fun ensureLoaded(tabId: String, url: String) {
+        if (tabUrls[tabId] == null && url.isNotBlank() && url != "about:blank") {
+            tabUrls[tabId] = url
+            sessions[tabId]?.loadUri(url)
         }
-        WebViewCompat.setProfile(webView, PRIVATE_PROFILE)
     }
 
-    private fun wipePrivateProfile() {
-        if (!hasPrivateProfile) return
-        val profile = ProfileStore.getInstance().getProfile(PRIVATE_PROFILE) ?: return
-        profile.cookieManager.removeAllCookies(null)
-        profile.webStorage.deleteAllData()
-        profile.geolocationPermissions.clearAll()
+    private fun newSession(tabId: String, isPrivate: Boolean, desktopMode: Boolean): GeckoSession {
+        applyRuntimeSettings()
+        val session = GeckoSession(
+            GeckoSessionSettings.Builder()
+                .usePrivateMode(isPrivate)
+                .userAgentMode(uaMode(desktopMode))
+                .viewportMode(viewport(desktopMode))
+                .build()
+        )
+        sessions[tabId] = session
+        attach(session, tabId, isPrivate, desktopMode)
+        return session
     }
 
-    private fun cookieManagerFor(isPrivate: Boolean): CookieManager {
-        val profile = if (isPrivate && hasPrivateProfile) {
-            ProfileStore.getInstance().getProfile(PRIVATE_PROFILE)
-        } else null
-        return profile?.cookieManager ?: CookieManager.getInstance()
-    }
+    private fun uaMode(desktop: Boolean) =
+        if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
 
-    private fun isAllowlisted(host: String): Boolean = callbacks.getAllowlistedAdBlockDomains().any {
-        ContentBlocker.extractRootDomain(it) == ContentBlocker.extractRootDomain(host)
-    }
+    private fun viewport(desktop: Boolean) =
+        if (desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun createWebView(tabId: String, isPrivate: Boolean, desktopMode: Boolean): WebView {
-        ContentBlocker.load(context)
-        applyWebTheme()
-        val webView = SafariWebView(context)
-        if (isPrivate) {
-            privateTabIds += tabId
-            usePrivateProfile(webView)
-        }
-        // Opaque theme-matched background prevents Chromium buffer-swap flashing
-        webView.setBackgroundColor(if (callbacks.isDarkModeEffective()) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        webView.isVerticalScrollBarEnabled = false // drawn by WebScrollIndicator
-        webView.isHorizontalScrollBarEnabled = false
-        webView.overScrollMode = View.OVER_SCROLL_ALWAYS
-
-        applySettingsToWebView(webView, isPrivate, desktopMode)
-
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
-            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-        ) {
-            WebViewCompat.addWebMessageListener(webView, "safariPasswords", setOf("*")) { _, message, origin, isMainFrame, _ ->
-                val data = message.data
-                if (isMainFrame && origin.scheme == "https" && data != null) {
-                    callbacks.onPasswordMessage(tabId, origin, data, isPrivate)
-                }
-            }
-            WebViewCompat.addDocumentStartJavaScript(webView, PasswordScripts.WATCH_JS, setOf("*"))
-        }
-
-        webView.addJavascriptInterface(object {
-            @JavascriptInterface
-            fun saveBlob(token: String, dataUrl: String) {
-                mainHandler.post {
-                    val (url, name) = pendingBlobs.remove(token) ?: return@post
-                    saveLocalDownload(url, name, LocalDownload.parseDataUrl(dataUrl))
-                }
-            }
-
-            /** The page sends the classes and ids it uses and gets back the CSS that hides ads among them. */
-            @JavascriptInterface
-            fun hideRulesFor(names: String): String {
-                val host = BrowserUtils.extractHost(tabUrls[tabId].orEmpty())
-                if (!callbacks.getSettings().contentBlockerEnabled || isAllowlisted(host)) return ""
-                return ContentBlocker.adFilters?.genericMatches(host, names.split(' ').toSet())
-                    .orEmpty().joinToString("") { "$it{display:none!important}" }
-            }
-
-            @JavascriptInterface
-            fun onDistractionSelected(selector: String) {
-                mainHandler.post {
-                    if (selector.isNotBlank()) {
-                        callbacks.onDistractionSelectorPicked(selector)
-                    }
-                }
-            }
-        }, "SafariBridge")
-
-        webView.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-            scrollPositions[tabId] = scrollY
-            callbacks.onScrollChanged(tabId, scrollY, scrollY - oldScrollY)
-        }
-
-        webView.setFindListener { activeOrdinal, count, isDone ->
-            callbacks.onFindMatchUpdated(activeOrdinal, count, isDone)
-        }
-
-        webView.setOnLongClickListener { view ->
-            val hit = (view as? WebView)?.hitTestResult ?: return@setOnLongClickListener false
-            when (hit.type) {
-                WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
-                    val url = hit.extra ?: return@setOnLongClickListener false
-                    callbacks.onShowContextMenu(ContextMenuTarget(url = url, type = "link"))
-                    true
-                }
-                WebView.HitTestResult.IMAGE_TYPE -> {
-                    val img = hit.extra ?: return@setOnLongClickListener false
-                    callbacks.onShowContextMenu(ContextMenuTarget(url = img, imageUrl = img, type = "image"))
-                    true
-                }
-                WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
-                    val msg = mainHandler.obtainMessage()
-                    view.requestFocusNodeHref(msg)
-                    val href = msg.data?.getString("url") ?: hit.extra ?: ""
-                    val src = msg.data?.getString("src") ?: hit.extra
-                    if (href.isNotBlank() || !src.isNullOrBlank()) {
-                        callbacks.onShowContextMenu(
-                            ContextMenuTarget(url = href.ifBlank { src ?: "" }, imageUrl = src, type = "image_link")
-                        )
-                        true
-                    } else false
-                }
-                else -> false
-            }
-        }
-
-        webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
-            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-            when {
-                url.startsWith("data:") -> saveLocalDownload(url, fileName, LocalDownload.parseDataUrl(url))
-                url.startsWith("blob:") -> {
-                    // Only the script injected here knows the token, so a page can't write files on its own
-                    val token = java.util.UUID.randomUUID().toString()
-                    pendingBlobs[token] = url to fileName
-                    webView.evaluateJavascript(LocalDownload.blobReaderJs(url, token), null)
-                }
-                else -> enqueueDownload(url, fileName, mimeType ?: "application/octet-stream", userAgent, contentLength, isPrivate)
-            }
-        })
-
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): WebResourceResponse? {
-                val reqUrl = request?.url?.toString() ?: return null
-                val settings = callbacks.getSettings()
-                val customBlocks = callbacks.getCustomBlockedDomains()
-                if (!request.isForMainFrame && (settings.contentBlockerEnabled || settings.preventCrossSiteTracking || settings.blockCookieBanners || customBlocks.isNotEmpty())) {
-                    val currentPageUrl = tabUrls[tabId].orEmpty()
-                    val pageHost = BrowserUtils.extractHost(currentPageUrl)
-                    val decision = ContentBlocker.inspectRequest(
-                        requestUrl = reqUrl,
-                        pageHost = pageHost,
-                        blockAds = settings.contentBlockerEnabled,
-                        preventCrossSite = settings.preventCrossSiteTracking,
-                        blockCookieBanners = settings.blockCookieBanners,
-                        allowlistedDomains = callbacks.getAllowlistedAdBlockDomains(),
-                        customBlockedDomains = customBlocks,
-                        accept = request.requestHeaders?.get("Accept").orEmpty()
-                    )
-                    if (decision != null) {
-                        val nextCount = (tabTrackerCounts[tabId] ?: 0) + 1
-                        tabTrackerCounts[tabId] = nextCount
-                        mainHandler.post {
-                            updateLiveState(tabId) { it.copy(trackersBlocked = nextCount) }
-                            callbacks.onTrackerBlocked(tabId, pageHost.ifBlank { "unknown" }, decision.matchedDomain, decision.category)
-                        }
-                        return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
-                    }
-                }
-                return super.shouldInterceptRequest(view, request)
-            }
-
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): Boolean {
-                val uri = request?.url ?: return false
-                val scheme = uri.scheme?.lowercase() ?: return false
-                if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data" || scheme == "blob") {
-                    if (tabId !in popupOpeners && scheme.startsWith("http") && request.isForMainFrame && view != null && request.method == "GET" &&
-                        callbacks.getSettings().preventCrossSiteTracking
-                    ) {
-                        val clean = ShieldScripts.clean(uri.toString())
-                        if (clean != uri.toString()) {
-                            view.loadUrl(clean)
-                            return true
-                        }
-                    }
-                    if (tabId !in popupOpeners && scheme.startsWith("http") && request.isForMainFrame && view != null) {
-                        val host = BrowserUtils.extractHost(uri.toString())
-                        val desktop = callbacks.getDesktopForHost(host, desktopMode)
-                        val expected = userAgentFor(uri.toString(), desktop)
-                        if (view.settings.userAgentString != expected) {
-                            // Changing the name alone would keep the old one for this request
-                            view.settings.userAgentString = expected
-                            view.loadUrl(uri.toString())
-                            return true
-                        }
-                    }
-                    return false
-                }
-                if (scheme == "intent") {
-                    return try {
-                        val intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
-                        val fallback = intent.getStringExtra("browser_fallback_url")
-                        if (intent.resolveActivity(context.packageManager) != null) {
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(intent)
-                        } else if (!fallback.isNullOrBlank()) {
-                            view?.loadUrl(fallback)
-                        }
-                        true
-                    } catch (_: Exception) {
-                        true
-                    }
-                }
-                return try {
-                    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(intent)
-                    true
-                } catch (_: Exception) {
-                    true
-                }
-            }
-
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                val safeUrl = url.orEmpty()
-                tabUrls[tabId] = safeUrl
-                tabTrackerCounts[tabId] = 0
-                sslErrors[tabId] = false
-                updateLiveState(tabId) {
-                    it.copy(
-                        isLoading = true,
-                        progress = 0.08f,
-                        trackersBlocked = 0,
-                        canGoBack = view?.canGoBack() ?: false,
-                        canGoForward = view?.canGoForward() ?: false
-                    )
-                }
-                callbacks.onPageUrlChanged(tabId, safeUrl, isPrivate)
-                if (tabId !in popupOpeners) applyHostOverrides(view, safeUrl, desktopMode)
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                val safeUrl = url ?: view?.url.orEmpty()
-                val title = view?.title?.takeIf { it.isNotBlank() } ?: BrowserUtils.formatDisplayDomain(safeUrl)
-                tabUrls[tabId] = safeUrl
-                syncHistoryStacks(tabId, view)
-                updateLiveState(tabId) {
-                    it.copy(
-                        isLoading = false,
-                        progress = 1f,
-                        canGoBack = view?.canGoBack() ?: false,
-                        canGoForward = view?.canGoForward() ?: false
-                    )
-                }
-                callbacks.onPageFinished(tabId, safeUrl, title, isPrivate)
-
-                val host = BrowserUtils.extractHost(safeUrl)
-                val settings = callbacks.getSettings()
-                val allowlisted = callbacks.getAllowlistedAdBlockDomains().any {
-                    ContentBlocker.extractRootDomain(it) == ContentBlocker.extractRootDomain(host)
-                }
-
-                // The person's own extensions, on real web pages only
-                if (safeUrl.startsWith("http")) {
-                    callbacks.getUserScripts().filter { it.enabled && it.appliesTo(host) }
-                        .forEach { view?.evaluateJavascript(it.injectionJs(), null) }
-                }
-
-                // Inject Cosmetic Ad & Cookie Banner Blocker CSS
-                if (!allowlisted && settings.contentBlockerEnabled && settings.cosmeticAdBlockEnabled) {
-                    view?.evaluateJavascript(SafariScripts.buildCosmeticAdBlockJs(settings.blockCookieBanners), null)
-                    ContentBlocker.adFilters?.let { filters ->
-                        view?.evaluateJavascript(SafariScripts.buildFilterListJs(filters.pageSelectors(host)), null)
-                    }
-                } else {
-                    view?.evaluateJavascript(SafariScripts.REMOVE_COSMETIC_ADBLOCK_JS, null)
-                }
-
-                view?.let { applyAdaptiveDark(it, host) }
-
-                // Inject theme-color extractor for Safari Website Tinting
-                view?.evaluateJavascript(SafariScripts.EXTRACT_THEME_COLOR_JS) { result ->
-                    val cleaned = result?.trim()?.removeSurrounding("\"")
-                        ?.takeIf { it.isNotBlank() && it != "null" && it != "rgba(0, 0, 0, 0)" }
-                    callbacks.onThemeColorDetected(tabId, cleaned)
-                }
-
-                // Re-apply hidden distraction CSS rules for this host
-                val selectors = callbacks.getHiddenSelectorsForHost(host)
-                if (selectors.isNotEmpty()) {
-                    view?.evaluateJavascript(SafariScripts.buildApplyHiddenSelectorsJs(selectors), null)
-                }
-
-                // Capture thumbnail + zero-flash overscanned Liquid Glass blur snapshot
-                mainHandler.postDelayed({
-                    captureThumbnail(tabId)
-                }, 120L)
-            }
-
-            override fun onReceivedSslError(
-                view: WebView?,
-                handler: SslErrorHandler?,
-                error: SslError?
+    private fun attach(session: GeckoSession, tabId: String, isPrivate: Boolean, desktopMode: Boolean) {
+        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean
             ) {
-                sslErrors[tabId] = true
-                val host = BrowserUtils.extractHost(error?.url.orEmpty())
-                callbacks.onShowJsDialog(
-                    JsDialogRequest(
-                        type = "confirm",
-                        message = "This connection is not private.\nThe certificate for $host may not be valid. Do you want to continue anyway?",
-                        onConfirm = { handler?.proceed() },
-                        onCancel = { handler?.cancel() }
-                    )
-                )
-            }
-        }
-
-        // Has to run before the site's own scripts
-        if (callbacks.getSettings().contentBlockerEnabled &&
-            androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)
-        ) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                webView, ShieldScripts.YOUTUBE_JS, setOf("https://youtube.com", "https://*.youtube.com")
-            )
-        }
-
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                updateLiveState(tabId) {
-                    it.copy(
-                        progress = (newProgress / 100f).coerceIn(0f, 1f),
-                        isLoading = newProgress in 1..99
-                    )
-                }
+                if (url == null || url == "about:blank") return
+                tabUrls[tabId] = url
+                callbacks.onPageUrlChanged(tabId, url, isPrivate)
             }
 
-            override fun onReceivedTitle(view: WebView?, title: String?) {
-                if (!title.isNullOrBlank()) {
-                    callbacks.onPageTitleChanged(tabId, title, isPrivate)
-                }
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                update(tabId) { it.copy(canGoBack = canGoBack) }
             }
 
-            override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
-                if (icon != null && !icon.isRecycled) {
-                    val copy = icon.copy(Bitmap.Config.ARGB_8888, false)
-                    faviconsByTab[tabId] = copy
-                    val host = BrowserUtils.extractHost(view?.url.orEmpty())
-                    if (host.isNotBlank()) faviconsByHost[host] = copy
-                }
+            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                update(tabId) { it.copy(canGoForward = canGoForward) }
             }
 
-            override fun onCreateWindow(
-                view: WebView?,
-                isDialog: Boolean,
-                isUserGesture: Boolean,
-                resultMsg: Message?
-            ): Boolean {
-                if (callbacks.getSettings().blockPopups && !isUserGesture) return false
-                // The new window must be the one the page opened, so that it can talk back to the page.
-                // Sign-in pop-ups (Google and others) depend on that.
-                // A plain text link that only wants a new tab is opened as one, with the usual privacy handling
-                val hit = view?.hitTestResult
-                val link = hit?.extra
-                if (hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE && link != null && link.startsWith("http") &&
-                    !Regex("auth|login|signin|sign-in|sso|accounts\\.", RegexOption.IGNORE_CASE).containsMatchIn(link)
-                ) {
-                    callbacks.onOpenNewTab(link, isPrivate, true)
-                    return true
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny>? {
+                val scheme = request.uri.substringBefore(':').lowercase()
+                if (scheme in setOf("http", "https", "about", "data", "blob", "moz-extension")) return null
+                runCatching {
+                    val intent = if (scheme == "intent") Intent.parseUri(request.uri, Intent.URI_INTENT_SCHEME)
+                    else Intent(Intent.ACTION_VIEW, Uri.parse(request.uri))
+                    intent.addCategory(Intent.CATEGORY_BROWSABLE)
+                    intent.component = null
+                    intent.selector = null
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
                 }
-                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                return GeckoResult.fromValue(AllowOrDeny.DENY)
+            }
+
+            // The engine opens the returned session and loads the address itself
+            override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                 val popupId = callbacks.onOpenPopup(tabId, isPrivate)
                 popupOpeners[popupId] = tabId
-                val popup = getOrCreateWebView(popupId, isPrivate, desktopMode)
-                // Told the truth about the engine from the start: renaming it later would reload the pop-up
-                popup.settings.userAgentString = userAgentFor("https://accounts.google.com/", desktopMode)
-                transport.webView = popup
-                resultMsg.sendToTarget()
-                return true
+                tabUrls[popupId] = uri
+                return GeckoResult.fromValue(newSession(popupId, isPrivate, desktopMode))
+            }
+        }
+
+        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                update(tabId) { it.copy(isLoading = true, progress = 0.08f) }
             }
 
-            override fun onCloseWindow(window: WebView?) {
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                update(tabId) { it.copy(isLoading = false, progress = 1f) }
+                val url = tabUrls[tabId] ?: return
+                val title = tabTitles[tabId]?.takeIf { it.isNotBlank() } ?: BrowserUtils.formatDisplayDomain(url)
+                callbacks.onPageFinished(tabId, url, title, isPrivate)
+                webViews[tabId]?.postDelayed({ captureThumbnail(tabId) }, 300L)
+            }
+
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                update(tabId) { it.copy(progress = progress / 100f, isLoading = progress in 1..99) }
+            }
+
+            override fun onSecurityChange(
+                session: GeckoSession,
+                securityInfo: GeckoSession.ProgressDelegate.SecurityInformation
+            ) {
+                security[tabId] = securityInfo
+            }
+        }
+
+        session.scrollDelegate = object : GeckoSession.ScrollDelegate {
+            override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
+                val delta = scrollY - (scrollDeltaFrom[tabId] ?: 0)
+                scrollDeltaFrom[tabId] = scrollY
+                callbacks.onScrollChanged(tabId, scrollY, delta)
+            }
+        }
+
+        session.historyDelegate = object : GeckoSession.HistoryDelegate {
+            override fun onHistoryStateChange(
+                session: GeckoSession,
+                historyList: GeckoSession.HistoryDelegate.HistoryList
+            ) {
+                val entries = historyList.map {
+                    it.title.ifBlank { BrowserUtils.formatDisplayDomain(it.uri) } to it.uri
+                }
+                val current = historyList.currentIndex
+                if (current !in entries.indices) return
+                update(tabId) {
+                    it.copy(
+                        backHistory = entries.subList(0, current).reversed(),
+                        forwardHistory = entries.subList(current + 1, entries.size)
+                    )
+                }
+            }
+        }
+
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                if (title.isNullOrBlank()) return
+                tabTitles[tabId] = title
+                callbacks.onPageTitleChanged(tabId, title, isPrivate)
+            }
+
+            override fun onContextMenu(
+                session: GeckoSession,
+                screenX: Int,
+                screenY: Int,
+                element: GeckoSession.ContentDelegate.ContextElement
+            ) {
+                val link = element.linkUri
+                val image = element.srcUri.takeIf {
+                    element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE
+                }
+                val target = when {
+                    link != null && image != null -> ContextMenuTarget(url = link, imageUrl = image, type = "image_link")
+                    link != null -> ContextMenuTarget(url = link, type = "link")
+                    image != null -> ContextMenuTarget(url = image, imageUrl = image, type = "image")
+                    else -> return
+                }
+                callbacks.onShowContextMenu(target)
+            }
+
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+                fun header(name: String) =
+                    response.headers.entries.firstOrNull { it.key.equals(name, true) }?.value
+                val mime = header("content-type")?.substringBefore(';') ?: "application/octet-stream"
+                val name = URLUtil.guessFileName(response.uri, header("content-disposition"), mime)
+                runCatching { response.body?.close() }
+                enqueueDownload(
+                    response.uri, name, mime, MOBILE_USER_AGENT,
+                    header("content-length")?.toLongOrNull() ?: 0L, isPrivate
+                )
+            }
+
+            override fun onCloseRequest(session: GeckoSession) {
                 val opener = popupOpeners.remove(tabId) ?: return
                 callbacks.onClosePopup(tabId, opener)
             }
 
-            override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                callbacks.onShowJsDialog(
-                    JsDialogRequest(
-                        type = "alert",
-                        message = message.orEmpty(),
-                        onConfirm = { result?.confirm() },
-                        onCancel = { result?.confirm() }
-                    )
-                )
-                return true
-            }
-
-            override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                callbacks.onShowJsDialog(
-                    JsDialogRequest(
-                        type = "confirm",
-                        message = message.orEmpty(),
-                        onConfirm = { result?.confirm() },
-                        onCancel = { result?.cancel() }
-                    )
-                )
-                return true
-            }
-
-            override fun onJsPrompt(
-                view: WebView?,
-                url: String?,
-                message: String?,
-                defaultValue: String?,
-                result: JsPromptResult?
-            ): Boolean {
-                callbacks.onShowJsDialog(
-                    JsDialogRequest(
-                        type = "prompt",
-                        message = message.orEmpty(),
-                        defaultValue = defaultValue.orEmpty(),
-                        onConfirm = { value -> result?.confirm(value ?: "") },
-                        onCancel = { result?.cancel() }
-                    )
-                )
-                return true
-            }
-
-            override fun onGeolocationPermissionsShowPrompt(
-                origin: String?,
-                callback: GeolocationPermissions.Callback?
-            ) {
-                val host = BrowserUtils.extractHost(origin.orEmpty()).ifBlank { origin.orEmpty() }
-                callbacks.onShowJsDialog(
-                    JsDialogRequest(
-                        type = "confirm",
-                        message = "\"$host\" would like to use your current location.",
-                        onConfirm = {
-                            callbacks.onRequestSystemPermissions(
-                                listOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            ) { granted -> callback?.invoke(origin, granted.isNotEmpty(), false) }
-                        },
-                        onCancel = { callback?.invoke(origin, false, false) }
-                    )
-                )
-            }
-
-            override fun onPermissionRequest(request: PermissionRequest?) {
-                request ?: return
-                val wanted = SitePermissions.supported(request.resources)
-                if (wanted.isEmpty()) {
-                    request.deny()
-                    return
-                }
-                val host = request.origin?.host ?: request.origin.toString()
-                callbacks.onShowJsDialog(
-                    JsDialogRequest(
-                        type = "confirm",
-                        message = "\"$host\" would like to use your ${SitePermissions.describe(wanted)}.",
-                        onConfirm = {
-                            callbacks.onRequestSystemPermissions(wanted.values.toList()) { granted ->
-                                val allowed = SitePermissions.grantable(wanted, granted)
-                                if (allowed.isEmpty()) request.deny() else request.grant(allowed)
-                            }
-                        },
-                        onCancel = { request.deny() }
-                    )
-                )
-            }
-
-            override fun onShowFileChooser(
-                webView: WebView?,
-                filePathCallback: ValueCallback<Array<Uri>>?,
-                fileChooserParams: FileChooserParams?
-            ): Boolean {
-                if (filePathCallback == null) return false
-                callbacks.onShowFileChooser(
-                    filePathCallback,
-                    fileChooserParams?.acceptTypes ?: emptyArray()
-                )
-                return true
-            }
-
-            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                if (view != null && callback != null) {
-                    callbacks.onShowFullscreenVideo(view, callback)
-                }
-            }
-
-            override fun onHideCustomView() {
-                callbacks.onHideFullscreenVideo()
-            }
+            override fun onCrash(session: GeckoSession) = recover(tabId, session)
+            override fun onKill(session: GeckoSession) = recover(tabId, session)
         }
 
-        return webView
+        session.promptDelegate = prompts(tabId)
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    fun applySettingsToWebView(webView: WebView, isPrivate: Boolean, desktopMode: Boolean) {
-        val settings = callbacks.getSettings()
-        val ws = webView.settings
-        ws.javaScriptEnabled = settings.javaScriptEnabled
-        // Private pages may use storage once it is isolated and wiped with the last private tab
-        val storageAllowed = !isPrivate || hasPrivateProfile
-        ws.domStorageEnabled = storageAllowed
-        ws.databaseEnabled = storageAllowed
-        ws.useWideViewPort = true
-        ws.loadWithOverviewMode = true
-        ws.layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
-        webView.setInitialScale(0)
-        ws.builtInZoomControls = true
-        ws.displayZoomControls = false
-        ws.setSupportZoom(true)
-        ws.setSupportMultipleWindows(true)
-        ws.javaScriptCanOpenWindowsAutomatically = !settings.blockPopups
-        ws.allowFileAccess = false
-        ws.allowContentAccess = true
-        ws.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        ws.mediaPlaybackRequiresUserGesture = false
-        ws.cacheMode = if (isPrivate) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
-        ws.userAgentString = if (desktopMode || settings.defaultDesktopMode) DESKTOP_USER_AGENT else MOBILE_USER_AGENT
-        ws.textZoom = settings.defaultZoomPercent
-
-        val dark = callbacks.isDarkModeEffective()
-        webView.setBackgroundColor(if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
-
-        val cookieMgr = cookieManagerFor(isPrivate)
-        cookieMgr.setAcceptCookie(!settings.blockAllCookies)
-        cookieMgr.setAcceptThirdPartyCookies(webView, !settings.preventCrossSiteTracking && !settings.blockAllCookies)
-
+    /** A dead content process leaves the session closed: open it again on the same address. */
+    private fun recover(tabId: String, session: GeckoSession) {
+        if (!session.isOpen) session.open(runtime)
+        tabUrls[tabId]?.let { session.loadUri(it) }
     }
 
-    /** Pages ask which look is wanted; WebView answers from the theme of the screen it is in. */
-    private fun applyWebTheme() {
-        val style = if (callbacks.isDarkModeEffective()) com.ios.safari.R.style.WebSchemeDark else com.ios.safari.R.style.WebSchemeLight
-        context.theme.applyStyle(style, true)
+    private fun prompts(tabId: String) = object : GeckoSession.PromptDelegate {
+        override fun onAlertPrompt(
+            session: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.AlertPrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+            val done: (String?) -> Unit = { result.complete(prompt.dismiss()) }
+            callbacks.onShowJsDialog(
+                JsDialogRequest(type = "alert", message = prompt.message.orEmpty(), onConfirm = done, onCancel = { done(null) })
+            )
+            return result
+        }
+
+        override fun onButtonPrompt(
+            session: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.ButtonPrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+            callbacks.onShowJsDialog(
+                JsDialogRequest(
+                    type = "confirm",
+                    message = prompt.message.orEmpty(),
+                    onConfirm = {
+                        result.complete(prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE))
+                    },
+                    onCancel = {
+                        result.complete(prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE))
+                    }
+                )
+            )
+            return result
+        }
+
+        override fun onTextPrompt(
+            session: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.TextPrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+            callbacks.onShowJsDialog(
+                JsDialogRequest(
+                    type = "prompt",
+                    message = prompt.message.orEmpty(),
+                    defaultValue = prompt.defaultValue.orEmpty(),
+                    onConfirm = { value -> result.complete(prompt.confirm(value ?: "")) },
+                    onCancel = { result.complete(prompt.dismiss()) }
+                )
+            )
+            return result
+        }
+
+        // Drop-down lists of a page (<select>) are drawn by the app
+        override fun onChoicePrompt(
+            session: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.ChoicePrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+            val view = webViews[tabId] ?: return null
+            val choices = prompt.choices.flatMap { it.items?.toList() ?: listOf(it) }
+                .filter { !it.separator && !it.disabled }
+            val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+            var picked = false
+            AlertDialog.Builder(view.context)
+                .setItems(choices.map { it.label }.toTypedArray()) { _, index ->
+                    picked = true
+                    result.complete(prompt.confirm(choices[index]))
+                }
+                .setOnDismissListener { if (!picked) result.complete(prompt.dismiss()) }
+                .show()
+            return result
+        }
+
+        override fun onFilePrompt(
+            session: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.FilePrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+            val callback = ValueCallback<Array<Uri>> { uris ->
+                result.complete(
+                    if (uris == null || uris.isEmpty()) prompt.dismiss()
+                    else if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) prompt.confirm(context, uris)
+                    else prompt.confirm(context, uris[0])
+                )
+            }
+            val types = prompt.mimeTypes?.map { it.toString() }?.toTypedArray() ?: emptyArray()
+            callbacks.onShowFileChooser(callback, types)
+            return result
+        }
     }
 
-    private fun shouldDarken(host: String) = callbacks.isDarkModeEffective() &&
-        callbacks.getSettings().adaptiveDarkMode && callbacks.isAdaptiveDarkAllowedForHost(host)
-
-    /**
-     * Adaptive Dark: in Dark Mode, pages with no dark style of their own are darkened. The engine
-     * does it where it can; older WebViews get the script.
-     */
-    private fun applyAdaptiveDark(webView: WebView, host: String) {
-        val darken = shouldDarken(host)
-        val native = WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING) &&
-            // Some WebViews report the feature and then refuse it; darkening is not worth a crash
-            runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, darken) }.isSuccess
-        webView.evaluateJavascript(
-            if (darken && !native) SafariScripts.ENABLE_ADAPTIVE_DARK_MODE_JS else SafariScripts.DISABLE_ADAPTIVE_DARK_MODE_JS,
-            null
+    private fun applyRuntimeSettings() {
+        val settings = runtime.settings
+        settings.setJavaScriptEnabled(callbacks.getSettings().javaScriptEnabled)
+        settings.setPreferredColorScheme(
+            if (callbacks.isDarkModeEffective()) GeckoRuntimeSettings.COLOR_SCHEME_DARK
+            else GeckoRuntimeSettings.COLOR_SCHEME_LIGHT
         )
     }
 
-    /** Called when the phone or Safari switches between light and dark. */
-    fun applyColorScheme() {
-        applyWebTheme()
-        webViews.forEach { (tabId, webView) ->
-            webView.setBackgroundColor(if (callbacks.isDarkModeEffective()) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
-            webView.dispatchConfigurationChanged(context.resources.configuration)
-            applyAdaptiveDark(webView, BrowserUtils.extractHost(tabUrls[tabId].orEmpty()))
-        }
-    }
+    fun applyColorScheme() = applyRuntimeSettings()
 
-    /**
-     * Google checks the claimed browser against how the engine behaves, and an iPhone name on an
-     * Android engine gets a CAPTCHA. Its sites are told the truth; the rest still see iOS.
-     */
-    internal fun userAgentFor(url: String, desktop: Boolean): String {
-        if (desktop) return DESKTOP_USER_AGENT
-        if (!BrowserUtils.isGoogleHost(BrowserUtils.extractHost(url))) return MOBILE_USER_AGENT
-        val own = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()
-        return own?.replace("; wv", "")?.replace(Regex(" Version/\\d+\\.\\d+"), "") ?: MOBILE_USER_AGENT
-    }
-
-    private fun applyHostOverrides(webView: WebView?, url: String, tabDesktop: Boolean) {
-        webView ?: return
-        val host = BrowserUtils.extractHost(url)
-        if (host.isBlank()) return
-        val zoom = callbacks.getZoomForHost(host)
-        webView.settings.textZoom = zoom
-        val desktop = callbacks.getDesktopForHost(host, tabDesktop)
-        val expectedUa = userAgentFor(url, desktop)
-        if (webView.settings.userAgentString != expectedUa) {
-            webView.settings.userAgentString = expectedUa
-        }
-    }
-
-    fun applyAllSettings() {
-        webViews.forEach { (id, wv) ->
-            val url = tabUrls[id].orEmpty()
-            val host = BrowserUtils.extractHost(url)
-            val desktop = callbacks.getDesktopForHost(host, callbacks.getSettings().defaultDesktopMode)
-            applySettingsToWebView(wv, id in privateTabIds, desktop)
-            wv.settings.textZoom = callbacks.getZoomForHost(host)
-        }
-    }
+    fun applyAllSettings() = applyRuntimeSettings()
 
     fun loadUrl(tabId: String, url: String, isPrivate: Boolean, desktopMode: Boolean) {
-        val wv = getOrCreateWebView(tabId, isPrivate, desktopMode)
+        getOrCreateWebView(tabId, isPrivate, desktopMode)
         tabUrls[tabId] = url
-        applyHostOverrides(wv, url, desktopMode)
-        wv.loadUrl(url)
+        sessions[tabId]?.loadUri(url)
     }
 
     fun reload(tabId: String) {
-        webViews[tabId]?.reload()
+        sessions[tabId]?.reload()
     }
 
     fun stopLoading(tabId: String) {
-        webViews[tabId]?.stopLoading()
+        sessions[tabId]?.stop()
     }
 
     fun goBack(tabId: String): Boolean {
-        val wv = webViews[tabId] ?: return false
-        return if (wv.canGoBack()) {
-            wv.goBack()
-            true
-        } else false
+        if (liveStates[tabId]?.canGoBack != true) return false
+        sessions[tabId]?.goBack()
+        return true
     }
 
     fun goForward(tabId: String): Boolean {
-        val wv = webViews[tabId] ?: return false
-        return if (wv.canGoForward()) {
-            wv.goForward()
-            true
-        } else false
+        if (liveStates[tabId]?.canGoForward != true) return false
+        sessions[tabId]?.goForward()
+        return true
     }
 
     fun goToHistoryIndex(tabId: String, steps: Int) {
-        val wv = webViews[tabId] ?: return
-        if (wv.canGoBackOrForward(steps)) {
-            wv.goBackOrForward(steps)
-        }
-    }
-
-    fun setZoom(tabId: String, percent: Int) {
-        webViews[tabId]?.settings?.textZoom = percent.coerceIn(50, 250)
+        val current = liveStates[tabId]?.backHistory?.size ?: return
+        sessions[tabId]?.gotoHistoryIndex(current + steps)
     }
 
     fun setDesktopMode(tabId: String, desktop: Boolean) {
-        val wv = webViews[tabId] ?: return
-        wv.settings.userAgentString = userAgentFor(tabUrls[tabId].orEmpty(), desktop)
-        wv.settings.useWideViewPort = true
-        wv.settings.loadWithOverviewMode = true
-        wv.reload()
+        val session = sessions[tabId] ?: return
+        session.settings.setUserAgentMode(uaMode(desktop))
+        session.settings.setViewportMode(viewport(desktop))
+        session.reload()
     }
 
     fun findOnPage(tabId: String, query: String) {
-        val wv = webViews[tabId] ?: return
-        if (query.isBlank()) wv.clearMatches() else wv.findAllAsync(query)
-    }
-
-    /** How many times [query] shows on the page, for "On This Page" in the search field. */
-    fun countOnPage(tabId: String, query: String, onResult: (Int) -> Unit) {
-        val wv = webViews[tabId] ?: return onResult(0)
-        val needle = org.json.JSONObject.quote(query.lowercase())
-        wv.evaluateJavascript(
-            "(function(){var t=(document.body&&document.body.innerText||'').toLowerCase();return t.split($needle).length-1;})()"
-        ) { onResult(it?.toIntOrNull() ?: 0) }
-    }
-
-    fun evaluate(tabId: String, script: String, onResult: (String?) -> Unit) {
-        webViews[tabId]?.evaluateJavascript(script) { onResult(it) }
+        if (query.isBlank()) clearFind(tabId) else find(tabId, query, 0)
     }
 
     fun findNext(tabId: String, forward: Boolean) {
-        webViews[tabId]?.findNext(forward)
+        find(tabId, null, if (forward) 0 else GeckoSession.FINDER_FIND_BACKWARDS)
+    }
+
+    private fun find(tabId: String, query: String?, flags: Int) {
+        val finder = sessions[tabId]?.finder ?: return
+        finder.setDisplayFlags(GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL)
+        finder.find(query, flags).accept { result ->
+            if (result != null) callbacks.onFindMatchUpdated((result.current - 1).coerceAtLeast(0), result.total, true)
+        }
     }
 
     fun clearFind(tabId: String) {
-        webViews[tabId]?.clearMatches()
+        sessions[tabId]?.finder?.clear()
     }
 
-    fun extractReaderArticle(tabId: String, onResult: (ReaderArticle?) -> Unit) {
-        val wv = webViews[tabId] ?: run { onResult(null); return }
-        wv.evaluateJavascript(SafariScripts.EXTRACT_READER_ARTICLE_JS) { raw ->
-            try {
-                if (raw.isNullOrBlank() || raw == "null") {
-                    onResult(null)
-                    return@evaluateJavascript
-                }
-                // evaluateJavascript returns a JSON-escaped string literal
-                val unescaped = org.json.JSONTokener(raw).nextValue() as? String ?: raw
-                val obj = JSONObject(unescaped)
-                val blocksArr = obj.optJSONArray("blocks")
-                val blocks = buildList {
-                    if (blocksArr != null) {
-                        for (i in 0 until blocksArr.length()) {
-                            val b = blocksArr.getJSONObject(i)
-                            add(
-                                ReaderBlock(
-                                    type = b.optString("type", "p"),
-                                    text = b.optString("text", ""),
-                                    src = b.optString("src", "")
-                                )
-                            )
-                        }
-                    }
-                }
-                val title = obj.optString("title", "").ifBlank { wv.title ?: "Article" }
-                onResult(
-                    ReaderArticle(
-                        title = title,
-                        byline = obj.optString("byline", ""),
-                        siteName = obj.optString("siteName", ""),
-                        heroImage = obj.optString("heroImage", ""),
-                        readMinutes = obj.optInt("readMinutes", 1).coerceAtLeast(1),
-                        blocks = blocks
-                    )
-                )
-            } catch (_: Exception) {
-                onResult(null)
-            }
-        }
-    }
-
-    fun setDistractionControl(tabId: String, enabled: Boolean) {
-        val wv = webViews[tabId] ?: return
-        val js = if (enabled) SafariScripts.ENABLE_DISTRACTION_CONTROL_JS else SafariScripts.DISABLE_DISTRACTION_CONTROL_JS
-        wv.evaluateJavascript(js, null)
-    }
-
-    fun animateHideDistraction(tabId: String) {
-        webViews[tabId]?.evaluateJavascript(SafariScripts.HIDE_SELECTED_DISTRACTION_JS, null)
-    }
-
-    fun clearHiddenDistractions(tabId: String) {
-        webViews[tabId]?.evaluateJavascript(SafariScripts.CLEAR_HIDDEN_DISTRACTIONS_JS, null)
-    }
-
-    fun printCurrentPage(tabId: String, jobName: String) {
-        val wv = webViews[tabId] ?: return
-        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
-        val adapter = wv.createPrintDocumentAdapter(jobName.ifBlank { "Safari Page" })
-        printManager.print(jobName.ifBlank { "Safari Page" }, adapter, PrintAttributes.Builder().build())
-    }
+    // Not ported to the new engine yet: these need a helper extension to run code in the page
+    fun setZoom(tabId: String, percent: Int) {}
+    fun countOnPage(tabId: String, query: String, onResult: (Int) -> Unit) = onResult(0)
+    fun evaluate(tabId: String, script: String, onResult: (String?) -> Unit) = onResult(null)
+    fun extractReaderArticle(tabId: String, onResult: (ReaderArticle?) -> Unit) = onResult(null)
+    fun setDistractionControl(tabId: String, enabled: Boolean) {}
+    fun animateHideDistraction(tabId: String) {}
+    fun clearHiddenDistractions(tabId: String) {}
+    fun printCurrentPage(tabId: String, jobName: String) {}
+    fun refreshPageEnhancements(tabId: String) {}
 
     fun getSslDetails(tabId: String, url: String): SslDetails {
-        val wv = webViews[tabId]
-        val cert = wv?.certificate
+        val info = security[tabId]
+        val cert = info?.certificate
         val df = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
-        val isSecure = BrowserUtils.isSecureUrl(url) && sslErrors[tabId] != true
         return SslDetails(
             url = url,
             host = BrowserUtils.extractHost(url).ifBlank { url },
-            isSecure = isSecure,
-            issuedTo = cert?.issuedTo?.cName.orEmpty(),
-            issuedBy = cert?.issuedBy?.oName ?: cert?.issuedBy?.cName.orEmpty(),
-            validFrom = cert?.validNotBeforeDate?.let { df.format(Date(it.time)) }.orEmpty(),
-            validUntil = cert?.validNotAfterDate?.let { df.format(Date(it.time)) }.orEmpty(),
-            trackersBlockedOnPage = tabTrackerCounts[tabId] ?: 0
+            isSecure = BrowserUtils.isSecureUrl(url) && info?.isSecure != false,
+            issuedTo = cert?.subjectX500Principal?.name.orEmpty(),
+            issuedBy = cert?.issuerX500Principal?.name.orEmpty(),
+            validFrom = cert?.notBefore?.let { df.format(it) }.orEmpty(),
+            validUntil = cert?.notAfter?.let { df.format(it) }.orEmpty(),
+            trackersBlockedOnPage = 0
         )
     }
 
-    fun refreshPageEnhancements(tabId: String) {
-        val wv = webViews[tabId] ?: return
-        val host = BrowserUtils.extractHost(tabUrls[tabId].orEmpty())
-        val settings = callbacks.getSettings()
-        val allowlisted = callbacks.getAllowlistedAdBlockDomains().any {
-            ContentBlocker.extractRootDomain(it) == ContentBlocker.extractRootDomain(host)
-        }
-        if (!allowlisted && settings.contentBlockerEnabled && settings.cosmeticAdBlockEnabled) {
-            wv.evaluateJavascript(SafariScripts.buildCosmeticAdBlockJs(settings.blockCookieBanners), null)
-        } else {
-            wv.evaluateJavascript(SafariScripts.REMOVE_COSMETIC_ADBLOCK_JS, null)
-        }
-        applyAdaptiveDark(wv, host)
-    }
-
     fun captureThumbnail(tabId: String) {
-        val wv = webViews[tabId] ?: return
-        if (wv.width <= 0 || wv.height <= 0) return
-        try {
-            val scale = 0.55f
-            val tw = (wv.width * scale).toInt().coerceIn(120, 720)
-            val th = (wv.height * scale).toInt().coerceIn(160, 1280)
-            val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            canvas.scale(tw.toFloat() / wv.width, th.toFloat() / wv.height)
-            wv.draw(canvas)
-            thumbnails[tabId] = bmp
-        } catch (_: Exception) {
-            // Safe ignore if view not laid out
+        val view = webViews[tabId] ?: return
+        if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) return
+        runCatching {
+            view.capturePixels().accept({ full ->
+                if (full != null) {
+                    val width = (full.width * 0.55f).toInt().coerceIn(120, 720)
+                    val height = (full.height * width / full.width).coerceAtLeast(1)
+                    thumbnails[tabId] = Bitmap.createScaledBitmap(full, width, height, true)
+                }
+            }, { })
         }
     }
 
@@ -955,121 +546,57 @@ class SafariWebViewManager(
         contentLength: Long = 0L,
         isPrivate: Boolean = false
     ) {
+        val item = DownloadItem(
+            fileName = fileName,
+            url = url,
+            mimeType = mimeType,
+            sizeBytes = contentLength.coerceAtLeast(0L),
+            status = "failed"
+        )
         try {
-            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
-            val req = DownloadManager.Request(Uri.parse(url)).apply {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
                 setTitle(fileName)
-                setDescription("Safari download")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                if (canWritePublicDownloads()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                    PackageManager.PERMISSION_GRANTED
+                ) {
                     setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                 } else {
                     setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
                 }
                 if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
-                val cookie = cookieManagerFor(isPrivate).getCookie(url)
-                if (!cookie.isNullOrBlank()) addRequestHeader("Cookie", cookie)
             }
-            val sysId = checkNotNull(dm) { "No download service" }.enqueue(req)
-            callbacks.onDownloadStarted(
-                DownloadItem(
-                    fileName = fileName,
-                    url = url,
-                    mimeType = mimeType,
-                    sizeBytes = contentLength.coerceAtLeast(0L),
-                    systemDownloadId = sysId,
-                    status = "downloading"
-                )
-            )
+            callbacks.onDownloadStarted(item.copy(systemDownloadId = dm.enqueue(request), status = "downloading"))
         } catch (_: Exception) {
-            callbacks.onDownloadStarted(
-                DownloadItem(
-                    fileName = fileName,
-                    url = url,
-                    mimeType = mimeType,
-                    sizeBytes = contentLength.coerceAtLeast(0L),
-                    status = "failed"
-                )
-            )
+            callbacks.onDownloadStarted(item)
         }
     }
-
-    private val pendingBlobs = HashMap<String, Pair<String, String>>()
-
-    private fun saveLocalDownload(url: String, suggested: String, data: LocalDownload.Data?) {
-        val name = LocalDownload.fileName(suggested, data?.mimeType.orEmpty())
-        val path = data?.let { runCatching { LocalDownload.save(context, name, it) }.getOrNull() }
-        callbacks.onDownloadStarted(
-            DownloadItem(
-                fileName = name,
-                // The address only works while the page is open, and a data: one can be huge
-                url = url.substringBefore(',').take(200),
-                mimeType = data?.mimeType ?: "application/octet-stream",
-                sizeBytes = data?.bytes?.size?.toLong() ?: 0L,
-                downloadedBytes = data?.bytes?.size?.toLong() ?: 0L,
-                localPath = path.orEmpty(),
-                status = if (path != null) "completed" else "failed"
-            )
-        )
-    }
-
-    /** Before Android 10 the shared Downloads folder needs a storage permission the user may not have given. */
-    private fun canWritePublicDownloads(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-            PackageManager.PERMISSION_GRANTED
 
     fun destroyTabWebView(tabId: String) {
         popupOpeners.remove(tabId)
-        webViews.remove(tabId)?.let { wv ->
-            wv.stopLoading()
-            wv.removeAllViews()
-            wv.destroy()
-        }
+        webViews.remove(tabId)?.releaseSession()
+        sessions.remove(tabId)?.close()
         tabUrls.remove(tabId)
-        tabTrackerCounts.remove(tabId)
-        sslErrors.remove(tabId)
+        tabTitles.remove(tabId)
+        security.remove(tabId)
+        scrollDeltaFrom.remove(tabId)
         liveStates.remove(tabId)
         thumbnails.remove(tabId)
         faviconsByTab.remove(tabId)
         scrollPositions.remove(tabId)
-        if (privateTabIds.remove(tabId) && privateTabIds.isEmpty()) wipePrivateProfile()
     }
 
     fun clearAllWebsiteData() {
-        CookieManager.getInstance().removeAllCookies(null)
-        CookieManager.getInstance().flush()
-        WebStorage.getInstance().deleteAllData()
-        wipePrivateProfile()
-        webViews.values.forEach { wv ->
-            wv.clearCache(true)
-            wv.clearHistory()
-            wv.clearFormData()
-        }
+        runtime.storageController.clearData(StorageController.ClearFlags.ALL)
     }
 
     fun destroyAll() {
-        webViews.keys.toList().forEach { destroyTabWebView(it) }
+        sessions.keys.toList().forEach { destroyTabWebView(it) }
     }
 
-    private fun syncHistoryStacks(tabId: String, view: WebView?) {
-        val list = view?.copyBackForwardList() ?: return
-        val cur = list.currentIndex
-        val back = mutableListOf<Pair<String, String>>()
-        val fwd = mutableListOf<Pair<String, String>>()
-        for (i in cur - 1 downTo 0) {
-            val item = list.getItemAtIndex(i)
-            back.add(item.title.orEmpty().ifBlank { BrowserUtils.formatDisplayDomain(item.url) } to item.url)
-        }
-        for (i in cur + 1 until list.size) {
-            val item = list.getItemAtIndex(i)
-            fwd.add(item.title.orEmpty().ifBlank { BrowserUtils.formatDisplayDomain(item.url) } to item.url)
-        }
-        updateLiveState(tabId) { it.copy(backHistory = back, forwardHistory = fwd) }
-    }
-
-    private fun updateLiveState(tabId: String, transform: (TabLiveState) -> TabLiveState) {
-        val current = liveStates[tabId] ?: TabLiveState()
-        liveStates[tabId] = transform(current)
+    private fun update(tabId: String, transform: (TabLiveState) -> TabLiveState) {
+        liveStates[tabId] = transform(liveStates[tabId] ?: TabLiveState())
     }
 }

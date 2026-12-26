@@ -435,26 +435,14 @@ fun SafariBrowserApp(
                                     desktopMode = activeTab.isDesktopMode
                                 )
                                 (wv.parent as? ViewGroup)?.removeView(wv)
-                                // about:blank is a window a page opened; loading over it would cut it off from that page
-                                if (wv.url.isNullOrBlank() && activeTab.url.isNotBlank() && activeTab.url != "about:blank") {
-                                    wv.loadUrl(activeTab.url)
-                                }
-                                // The glass samples this wrapper, which lets the library cache the WebView beneath it
+                                controller.webViewManager.ensureLoaded(activeTab.id, activeTab.url)
+                                // The glass does not sample the page: it is drawn on its own surface, for smooth scrolling
                                 android.widget.FrameLayout(ctx).also { holder ->
                                     holder.addView(wv, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                                    webGlassSource = java.lang.ref.WeakReference(holder)
                                 }
                             },
                             update = { _ -> }
                         )
-                        (controller.webViewManager.getExistingWebView(activeTab.id) as? com.ios.safari.engine.SafariWebView)?.let { web ->
-                            com.ios.safari.ui.components.WebScrollIndicator(
-                                webView = web,
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .padding(top = if (isTopLayout) 66.dp else 8.dp, bottom = bottomChromePad)
-                            )
-                        }
                     }
                 }
             }

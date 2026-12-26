@@ -1,0 +1,31 @@
+name: Compilar Gecko
+on:
+  push:
+    branches: [motor-gecko]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  gecko:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.1"
+          cache-read-only: false
+      - env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > app/vidrio.jks
+          gradle assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk vidrio-gecko.apk
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "gecko-${{ github.run_number }}" vidrio-gecko.apk --target motor-gecko --title "Vidrio Gecko ${{ github.run_number }}" --latest=false

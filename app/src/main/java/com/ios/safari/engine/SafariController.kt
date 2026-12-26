@@ -462,11 +462,7 @@ class SafariController(
     /** Fills only if the tab is still on the site the offer was made for. */
     fun fillPassword(username: String?, password: String) {
         val offer = passwordOffer ?: return
-        val web = webViewManager.getExistingWebView(offer.tabId) ?: return
-        val now = Uri.parse(web.url.orEmpty())
-        if (now.scheme == "https" && PasswordRules.site(now.host.orEmpty()) == offer.host) {
-            web.evaluateJavascript(PasswordScripts.fill(username, password), null)
-        }
+        // Filling is not ported to the new engine yet
         passwordOffer = null
     }
 
