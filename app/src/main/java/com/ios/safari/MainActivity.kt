@@ -245,25 +245,10 @@ class MainActivity : FragmentActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
-        val tabId = controller.activeTab.id
-        val controls = androidx.compose.ui.platform.ComposeView(this).apply {
-            setContent {
-                com.ios.safari.ui.components.VideoControls(
-                    evaluate = { script, done -> controller.webViewManager.evaluate(tabId, script, done) },
-                    onClose = { exitFullscreenVideo() },
-                    onPictureInPicture = { floatVideo() },
-                    onRotate = {
-                        requestedOrientation = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
-                            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                        } else {
-                            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        }
-                    }
-                )
-            }
-        }
-        videoControls = controls
-        decor.addView(controls)
+        // GeckoView keeps the page's own controls; the screen follows the phone's rotation
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        onBackPressedDispatcher.addCallback(this, fullscreenBack)
+        fullscreenBack.isEnabled = true
         androidx.core.view.WindowInsetsControllerCompat(window, decor).apply {
             systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
@@ -271,6 +256,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private var videoControls: View? = null
+
+    private val fullscreenBack = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = exitFullscreenVideo()
+    }
 
     private fun floatVideo() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -299,6 +288,7 @@ class MainActivity : FragmentActivity() {
         }
         videoControls?.let { decor.removeView(it) }
         videoControls = null
+        fullscreenBack.remove()
         customVideoView?.let { decor.removeView(it) }
         customVideoView = null
         customVideoCallback?.onCustomViewHidden()

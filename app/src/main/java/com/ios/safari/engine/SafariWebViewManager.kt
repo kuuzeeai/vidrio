@@ -325,11 +325,95 @@ class SafariWebViewManager(
                 callbacks.onClosePopup(tabId, opener)
             }
 
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                if (fullScreen) showFullscreen(tabId, session) else callbacks.onHideFullscreenVideo()
+            }
+
             override fun onCrash(session: GeckoSession) = recover(tabId, session)
             override fun onKill(session: GeckoSession) = recover(tabId, session)
         }
 
         session.promptDelegate = prompts(tabId)
+        session.permissionDelegate = permissions()
+    }
+
+    /** Moves the page to a view over the whole window and gives it back on the way out. */
+    private fun showFullscreen(tabId: String, session: GeckoSession) {
+        val page = webViews[tabId] ?: return
+        val full = GeckoView(context)
+        page.releaseSession()
+        full.setSession(session)
+        callbacks.onShowFullscreenVideo(full, WebChromeClient.CustomViewCallback {
+            full.releaseSession()
+            if (sessions[tabId] === session) {
+                page.setSession(session)
+                session.exitFullScreen()
+            }
+        })
+    }
+
+    private fun permissions() = object : GeckoSession.PermissionDelegate {
+        override fun onAndroidPermissionsRequest(
+            session: GeckoSession,
+            permissions: Array<out String>?,
+            callback: GeckoSession.PermissionDelegate.Callback
+        ) {
+            val wanted = permissions?.toList().orEmpty()
+            callbacks.onRequestSystemPermissions(wanted) { granted ->
+                // Approximate location alone is enough; anything else needs every permission
+                val location = wanted.all { it.endsWith("_LOCATION") }
+                if (if (location) granted.isNotEmpty() else granted.containsAll(wanted)) callback.grant()
+                else callback.reject()
+            }
+        }
+
+        override fun onContentPermissionRequest(
+            session: GeckoSession,
+            perm: GeckoSession.PermissionDelegate.ContentPermission
+        ): GeckoResult<Int>? {
+            val what = when (perm.permission) {
+                GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> "use your current location"
+                GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS -> "play protected content"
+                else -> return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT)
+            }
+            val result = GeckoResult<Int>()
+            ask(perm.uri, what) { allowed ->
+                result.complete(
+                    if (allowed) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                    else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                )
+            }
+            return result
+        }
+
+        override fun onMediaPermissionRequest(
+            session: GeckoSession,
+            uri: String,
+            video: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+            audio: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+            callback: GeckoSession.PermissionDelegate.MediaCallback
+        ) {
+            val what = when {
+                video != null && audio != null -> "camera and microphone"
+                video != null -> "camera"
+                else -> "microphone"
+            }
+            ask(uri, "use your $what") { allowed ->
+                if (allowed) callback.grant(video?.firstOrNull(), audio?.firstOrNull()) else callback.reject()
+            }
+        }
+    }
+
+    private fun ask(uri: String, what: String, answer: (Boolean) -> Unit) {
+        val host = BrowserUtils.extractHost(uri).ifBlank { uri }
+        callbacks.onShowJsDialog(
+            JsDialogRequest(
+                type = "confirm",
+                message = "\"$host\" would like to $what.",
+                onConfirm = { answer(true) },
+                onCancel = { answer(false) }
+            )
+        )
     }
 
     /** A dead content process leaves the session closed: open it again on the same address. */
