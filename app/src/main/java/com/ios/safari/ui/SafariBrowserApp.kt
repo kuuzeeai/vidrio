@@ -906,23 +906,24 @@ fun SafariBrowserApp(
 
             val offer = controller.passwordOffer
             if (offer != null && offer.tabId == activeTab.id && !activeTab.isStartPage && controller.activeSheet == SafariSheet.NONE) {
-                val dismiss: Pair<String, () -> Unit> = "Not Now" to { controller.passwordOffer = null }
+                val dismiss: Pair<String, () -> Unit> = "Ahora no" to { controller.passwordOffer = null }
                 com.ios.safari.ui.sheets.PasswordCard(
-                    title = if (offer.password == null) "Sign in to ${offer.host}" else if (offer.isUpdate) "Update Password?" else "Save Password?",
-                    detail = if (offer.password != null) "${offer.username?.ifBlank { null } ?: "No user name"} on ${offer.host}. Encrypted on this phone."
-                    else "Choose what to fill in.",
+                    title = if (offer.password == null) "Iniciar sesión en ${offer.host}" else if (offer.isUpdate) "¿Actualizar contraseña?" else "¿Guardar contraseña?",
+                    detail = if (offer.password != null) "${offer.username?.ifBlank { null } ?: "Sin usuario"} en ${offer.host}. Cifrada en este teléfono."
+                    else "Elige qué rellenar.",
                     actions = if (offer.password != null) listOf<Pair<String, () -> Unit>>(
-                        (if (offer.isUpdate) "Update Password" else "Save Password") to { controller.keepOfferedPassword() },
-                        "Never for This Website" to { controller.neverSaveForOffer() },
+                        (if (offer.isUpdate) "Actualizar contraseña" else "Guardar contraseña") to { controller.keepOfferedPassword() },
+                        "Nunca en este sitio" to { controller.neverSaveForOffer() },
                         dismiss
                     ) else offer.saved.take(3).map<com.ios.safari.data.SavedPassword, Pair<String, () -> Unit>> { item ->
-                        "Fill ${item.username.ifBlank { "password" }}" to { controller.fillPassword(item.username, item.password) }
+                        "Rellenar ${item.username.ifBlank { "contraseña" }}" to { controller.fillPassword(item.username, item.password) }
                     } + listOfNotNull(offer.strong?.let<String, Pair<String, () -> Unit>> { made ->
-                        "Use Strong Password  $made" to { controller.fillPassword(null, made) }
+                        "Usar contraseña segura  $made" to { controller.fillPassword(null, made) }
                     }) + dismiss,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
+                        .imePadding()
                         .padding(start = 16.dp, end = 16.dp, bottom = 80.dp)
                 )
             }
