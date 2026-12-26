@@ -34,29 +34,29 @@ import com.ios.safari.ui.theme.SafariTypography
 
 /** Everything that can sit in the page menu, under the headings Safari files it under. */
 enum class MenuAction(val id: String, val label: String, val icon: SafariIcon, val section: String) {
-    FIND("find", "Find on Page", SafariIcon.FindDoc, "Page"),
-    ZOOM("zoom", "Page Zoom", SafariIcon.ZoomIn, "Page"),
-    LISTEN("listen", "Listen to Page", SafariIcon.Waveform, "Page"),
-    NOTIFY("notify", "Notify Me", SafariIcon.Bell, "Page"),
-    HIDE("hide", "Hide Distracting Items", SafariIcon.EyeSlash, "Page"),
-    MOVE("move", "Move to Tab Group", SafariIcon.ExternalLink, "Tab Actions"),
-    PIN("pin", "Pin Tab", SafariIcon.Pin, "Tab Actions"),
-    FAVORITE("favorite", "Add to Favorites", SafariIcon.Star, "Tab Actions"),
-    READING("reading", "Add to Reading List", SafariIcon.Glasses, "Tab Actions"),
-    REPORT("report", "Privacy Report", SafariIcon.ShieldHalf, "Privacy & Security"),
-    CONNECTION("connection", "Connection Security Details", SafariIcon.Lock, "Privacy & Security"),
-    REDUCE("reduce", "Reduce Privacy Protections", SafariIcon.ShieldBan, "Privacy & Security"),
-    DESKTOP("desktop", "Request Desktop Website", SafariIcon.Desktop, "Website"),
-    DARK("dark", "Adaptive Dark Mode", SafariIcon.HalfCircle, "Website"),
-    TOOLBAR("toolbar", "Hide Toolbar", SafariIcon.Shrink, "Website"),
-    READER("reader", "Show Reader", SafariIcon.Reader, "More"),
-    TRANSLATE("translate", "Translate", SafariIcon.Translate, "More"),
-    HIGHLIGHTS("highlights", "Highlights", SafariIcon.Sparkles, "More"),
-    DOWNLOADS("downloads", "Downloads", SafariIcon.Download, "More"),
-    HOME("home", "Add to Home Screen", SafariIcon.HomeAdd, "More"),
-    PASSWORDS("passwords", "Passwords", SafariIcon.Key, "More"),
-    PRINT("print", "Print", SafariIcon.Copy, "More"),
-    SETTINGS("settings", "Settings", SafariIcon.Gear, "More");
+    FIND("find", "Buscar en la página", SafariIcon.FindDoc, "Page"),
+    ZOOM("zoom", "Zoom de página", SafariIcon.ZoomIn, "Page"),
+    LISTEN("listen", "Escuchar página", SafariIcon.Waveform, "Page"),
+    NOTIFY("notify", "Avisarme", SafariIcon.Bell, "Page"),
+    HIDE("hide", "Ocultar distracciones", SafariIcon.EyeSlash, "Page"),
+    MOVE("move", "Mover a grupo", SafariIcon.ExternalLink, "Tab Actions"),
+    PIN("pin", "Fijar pestaña", SafariIcon.Pin, "Tab Actions"),
+    FAVORITE("favorite", "Añadir a favoritos", SafariIcon.Star, "Tab Actions"),
+    READING("reading", "Añadir a lista de lectura", SafariIcon.Glasses, "Tab Actions"),
+    REPORT("report", "Informe de privacidad", SafariIcon.ShieldHalf, "Privacy & Security"),
+    CONNECTION("connection", "Seguridad de la conexión", SafariIcon.Lock, "Privacy & Security"),
+    REDUCE("reduce", "Reducir protecciones", SafariIcon.ShieldBan, "Privacy & Security"),
+    DESKTOP("desktop", "Ver sitio de escritorio", SafariIcon.Desktop, "Website"),
+    DARK("dark", "Modo oscuro adaptable", SafariIcon.HalfCircle, "Website"),
+    TOOLBAR("toolbar", "Ocultar barra", SafariIcon.Shrink, "Website"),
+    READER("reader", "Mostrar lector", SafariIcon.Reader, "More"),
+    TRANSLATE("translate", "Traducir", SafariIcon.Translate, "More"),
+    HIGHLIGHTS("highlights", "Destacados", SafariIcon.Sparkles, "More"),
+    DOWNLOADS("downloads", "Descargas", SafariIcon.Download, "More"),
+    HOME("home", "Añadir a pantalla de inicio", SafariIcon.HomeAdd, "More"),
+    PASSWORDS("passwords", "Contraseñas", SafariIcon.Key, "More"),
+    PRINT("print", "Imprimir", SafariIcon.Copy, "More"),
+    SETTINGS("settings", "Ajustes", SafariIcon.Gear, "More");
 
     companion object {
         fun byId(id: String) = entries.firstOrNull { it.id == id }
@@ -69,16 +69,16 @@ fun CustomizeMenuSheetContent(favourites: List<String>, onChange: (List<String>)
     val chosen = favourites.mapNotNull { MenuAction.byId(it) }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Text("Customize Menu", style = SafariTypography.headline, color = colors.label, modifier = Modifier.align(Alignment.Center))
+            Text("Personalizar menú", style = SafariTypography.headline, color = colors.label, modifier = Modifier.align(Alignment.Center))
             Box(
                 Modifier.align(Alignment.CenterEnd).size(40.dp).clip(CircleShape).background(colors.accent).iosBounceClick(onClick = onDone),
                 contentAlignment = Alignment.Center
             ) { SafariGlyph(SafariIcon.Check, Color.White, size = 20.dp, strokeWidth = 2.4f) }
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-            MenuCard("Favorites") {
+            MenuCard("Favoritos") {
                 if (chosen.isEmpty()) {
-                    Text("Add actions to keep them at the top of the menu.", color = colors.secondaryLabel, style = SafariTypography.footnote, modifier = Modifier.padding(16.dp))
+                    Text("Añade acciones para tenerlas arriba en el menú.", color = colors.secondaryLabel, style = SafariTypography.footnote, modifier = Modifier.padding(16.dp))
                 }
                 ReorderColumn(chosen, 48.dp, onReorder = { list -> onChange(list.map { it.id }) }) { action, handle ->
                     MenuEditRow(action, added = true, onToggle = { onChange(favourites - action.id) }) {
@@ -89,7 +89,7 @@ fun CustomizeMenuSheetContent(favourites: List<String>, onChange: (List<String>)
                 }
             }
             MenuAction.entries.filter { it !in chosen }.groupBy { it.section }.forEach { (section, actions) ->
-                MenuCard(section) {
+                MenuCard(mapOf("Page" to "Página", "Tab Actions" to "Pestaña", "Privacy & Security" to "Privacidad y seguridad", "Website" to "Sitio web", "More" to "Más")[section] ?: section) {
                     actions.forEachIndexed { index, action ->
                         if (index > 0) HorizontalDivider(Modifier.padding(start = 86.dp), color = colors.separator)
                         MenuEditRow(action, added = false, onToggle = { onChange(favourites + action.id) })

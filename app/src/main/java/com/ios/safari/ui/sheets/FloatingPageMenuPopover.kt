@@ -240,15 +240,15 @@ fun FloatingPageMenuPopover(
                             MenuAction.FIND -> PopoverRow(action.icon, action.label, modifier = d, onClick = onFindOnPage)
                             MenuAction.ZOOM -> submenu(action.id, action.icon, action.label, "$zoomPercent%") { PopoverZoomRow(zoomPercent, onAdjustZoom) }
                             MenuAction.LISTEN -> PopoverRow(action.icon, action.label, modifier = d, onClick = run(onListenToPage))
-                            MenuAction.NOTIFY -> if (canWatch) submenu(action.id, action.icon, action.label, if (watchHours == null) null else "On") {
-                                listOf(1 to "Check hourly", 24 to "Check daily", 168 to "Check weekly").forEach { (hours, label) ->
+                            MenuAction.NOTIFY -> if (canWatch) submenu(action.id, action.icon, action.label, if (watchHours == null) null else "Sí") {
+                                listOf(1 to "Revisar cada hora", 24 to "Revisar cada día", 168 to "Revisar cada semana").forEach { (hours, label) ->
                                     PopoverRow(SafariIcon.Eye, label, checked = watchHours == hours, onClick = run { onSetWatch(hours) })
                                 }
-                                if (watchHours != null) PopoverRow(SafariIcon.Stop, "Turn Off", onClick = run { onSetWatch(null) })
+                                if (watchHours != null) PopoverRow(SafariIcon.Stop, "Desactivar", onClick = run { onSetWatch(null) })
                             }
                             MenuAction.HIDE -> {
                                 PopoverRow(action.icon, action.label, modifier = d, onClick = onHideDistractions)
-                                if (hiddenItemsCount > 0) PopoverRow(SafariIcon.Eye, "Show Hidden ($hiddenItemsCount)", modifier = d, onClick = run(onRestoreDistractions))
+                                if (hiddenItemsCount > 0) PopoverRow(SafariIcon.Eye, "Mostrar ocultos ($hiddenItemsCount)", modifier = d, onClick = run(onRestoreDistractions))
                             }
                             MenuAction.MOVE -> if (!tab.isPrivate) {
                                 PopoverRow(action.icon, action.label, modifier = d, chevron = if (inner == "move") SafariIcon.ChevronDown else SafariIcon.ChevronRight) {
@@ -262,35 +262,35 @@ fun FloatingPageMenuPopover(
                                     }
                                 }
                             }
-                            MenuAction.PIN -> PopoverRow(action.icon, if (tab.isPinned) "Unpin Tab" else "Pin Tab", modifier = d, onClick = run(onTogglePin))
+                            MenuAction.PIN -> PopoverRow(action.icon, if (tab.isPinned) "Desfijar pestaña" else "Fijar pestaña", modifier = d, onClick = run(onTogglePin))
                             MenuAction.FAVORITE -> PopoverRow(action.icon, action.label, modifier = d, onClick = run(onQuickAddBookmark))
                             MenuAction.READING -> PopoverRow(action.icon, action.label, modifier = d, onClick = run(onAddToReadingList))
                             MenuAction.REPORT -> PopoverRow(
                                 action.icon, action.label, modifier = d,
-                                subtitle = if (blockedOnPageCount == 0) "No Trackers Contacted" else "$blockedOnPageCount Trackers Blocked",
+                                subtitle = if (blockedOnPageCount == 0) "Sin rastreadores" else "$blockedOnPageCount rastreadores bloqueados",
                                 onClick = onOpenPrivacyReport
                             )
                             MenuAction.CONNECTION -> PopoverRow(
                                 action.icon, action.label, modifier = d,
-                                subtitle = if (isSecure) "Secure Connection" else "Not Secure",
+                                subtitle = if (isSecure) "Conexión segura" else "No segura",
                                 onClick = onConnectionDetails
                             )
                             MenuAction.REDUCE -> PopoverRow(
-                                action.icon, if (isAdBlockPaused) "Restore Privacy Protections" else "Reduce Privacy Protections",
+                                action.icon, if (isAdBlockPaused) "Restaurar protecciones" else "Reducir protecciones",
                                 modifier = d, onClick = onToggleAdBlockSite
                             )
                             MenuAction.DESKTOP -> PopoverRow(
                                 if (tab.isDesktopMode) SafariIcon.Mobile else SafariIcon.Desktop,
-                                if (tab.isDesktopMode) "Request Mobile Website" else action.label,
+                                if (tab.isDesktopMode) "Ver sitio móvil" else action.label,
                                 modifier = d, onClick = run(onToggleDesktop)
                             )
-                            MenuAction.DARK -> submenu(action.id, action.icon, action.label, if (isAdaptiveDarkActive) "On" else "Off") {
-                                PopoverRow(SafariIcon.MoonStars, "On", checked = isAdaptiveDarkActive, onClick = { if (!isAdaptiveDarkActive) onToggleAdaptiveDark() })
-                                PopoverRow(SafariIcon.Stop, "Off", checked = !isAdaptiveDarkActive, onClick = { if (isAdaptiveDarkActive) onToggleAdaptiveDark() })
-                                PopoverRow(SafariIcon.Warning, "Report an Issue", onClick = run(onReportIssue))
+                            MenuAction.DARK -> submenu(action.id, action.icon, action.label, if (isAdaptiveDarkActive) "Sí" else "No") {
+                                PopoverRow(SafariIcon.MoonStars, "Activado", checked = isAdaptiveDarkActive, onClick = { if (!isAdaptiveDarkActive) onToggleAdaptiveDark() })
+                                PopoverRow(SafariIcon.Stop, "Desactivado", checked = !isAdaptiveDarkActive, onClick = { if (isAdaptiveDarkActive) onToggleAdaptiveDark() })
+                                PopoverRow(SafariIcon.Warning, "Informar un problema", onClick = run(onReportIssue))
                             }
                             MenuAction.TOOLBAR -> PopoverRow(action.icon, action.label, modifier = d, onClick = run(onHideToolbar))
-                            MenuAction.READER -> PopoverRow(action.icon, if (tab.isReaderMode) "Hide Reader" else "Show Reader", modifier = d, onClick = run(onToggleReader))
+                            MenuAction.READER -> PopoverRow(action.icon, if (tab.isReaderMode) "Ocultar lector" else "Mostrar lector", modifier = d, onClick = run(onToggleReader))
                             MenuAction.TRANSLATE -> submenu(action.id, action.icon, action.label) {
                                 listOf("en" to "English", "hi" to "Hindi", "es" to "Spanish", "fr" to "French", "de" to "German", "ja" to "Japanese").forEach { (code, label) ->
                                     PopoverRow(SafariIcon.Translate, label, onClick = run { onTranslate(code) })
@@ -309,30 +309,30 @@ fun FloatingPageMenuPopover(
                     val chosen = favourites.mapNotNull { MenuAction.byId(it) }
                     fun rest(section: String) = MenuAction.entries.filter { it.section == section && it !in chosen }
 
-                    PopoverRow(SafariIcon.Assistant, "Ask Assistant", modifier = dim(""), onClick = run(askAssistant))
+                    PopoverRow(SafariIcon.Assistant, "Preguntar al asistente", modifier = dim(""), onClick = run(askAssistant))
                     PopoverGroupDivider()
-                    PopoverRow(SafariIcon.Share, "Share", modifier = dim(""), onClick = run(onShare))
-                    PopoverRow(SafariIcon.BookmarkRibbon, "Add to Bookmarks", modifier = dim(""), onClick = run(onAddBookmark))
-                    PopoverRow(SafariIcon.AddBookmark, "Add Bookmark to...", modifier = dim(""), onClick = onAddBookmarkTo)
+                    PopoverRow(SafariIcon.Share, "Compartir", modifier = dim(""), onClick = run(onShare))
+                    PopoverRow(SafariIcon.BookmarkRibbon, "Añadir a marcadores", modifier = dim(""), onClick = run(onAddBookmark))
+                    PopoverRow(SafariIcon.AddBookmark, "Añadir marcador en...", modifier = dim(""), onClick = onAddBookmarkTo)
                     PopoverGroupDivider()
                     chosen.forEach { row(it) }
                     rest("Page").forEach { row(it) }
                     PopoverGroupDivider()
-                    PopoverRow(SafariIcon.PlusSquare, "Describe Extension", modifier = dim(""), onClick = onExtensions)
-                    PopoverRow(SafariIcon.Puzzle, "Manage Extensions", modifier = dim(""), onClick = onExtensions)
+                    PopoverRow(SafariIcon.PlusSquare, "Describir extensión", modifier = dim(""), onClick = onExtensions)
+                    PopoverRow(SafariIcon.Puzzle, "Administrar extensiones", modifier = dim(""), onClick = onExtensions)
                     PopoverGroupDivider()
-                    submenu("tabs", SafariIcon.ExternalLink, "Tab Actions") { rest("Tab Actions").forEach { row(it) } }
-                    submenu("privacy", SafariIcon.ShieldHalf, "Privacy & Security") { rest("Privacy & Security").forEach { row(it) } }
+                    submenu("tabs", SafariIcon.ExternalLink, "Pestaña") { rest("Tab Actions").forEach { row(it) } }
+                    submenu("privacy", SafariIcon.ShieldHalf, "Privacidad y seguridad") { rest("Privacy & Security").forEach { row(it) } }
                     rest("Website").forEach { row(it) }
-                    submenu("site", SafariIcon.Gear, "Website Settings...") {
-                        PopoverRow(SafariIcon.Desktop, "Desktop Website", checked = tab.isDesktopMode, onClick = onToggleDesktop)
-                        PopoverRow(SafariIcon.ShieldBan, "Content Blockers", checked = !isAdBlockPaused, onClick = onToggleAdBlockSite)
+                    submenu("site", SafariIcon.Gear, "Ajustes del sitio...") {
+                        PopoverRow(SafariIcon.Desktop, "Sitio de escritorio", checked = tab.isDesktopMode, onClick = onToggleDesktop)
+                        PopoverRow(SafariIcon.ShieldBan, "Bloqueadores", checked = !isAdBlockPaused, onClick = onToggleAdBlockSite)
                         PopoverZoomRow(zoomPercent, onAdjustZoom)
                     }
-                    PopoverRow(SafariIcon.ReportBubble, "Report Website Issue", modifier = dim(""), onClick = run(onReportIssue))
-                    submenu("more", SafariIcon.EllipsisCircle, "More") { rest("More").forEach { row(it) } }
+                    PopoverRow(SafariIcon.ReportBubble, "Informar problema del sitio", modifier = dim(""), onClick = run(onReportIssue))
+                    submenu("more", SafariIcon.EllipsisCircle, "Más") { rest("More").forEach { row(it) } }
                     PopoverGroupDivider()
-                    PopoverRow(SafariIcon.Sliders, "Customize Menu", modifier = dim(""), onClick = onCustomize)
+                    PopoverRow(SafariIcon.Sliders, "Personalizar menú", modifier = dim(""), onClick = onCustomize)
                 }
             }
         }
