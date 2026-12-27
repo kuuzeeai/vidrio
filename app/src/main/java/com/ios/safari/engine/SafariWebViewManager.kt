@@ -23,6 +23,7 @@ import com.ios.safari.data.ReaderArticle
 import com.ios.safari.data.SafariSettings
 import com.ios.safari.data.SslDetails
 import com.ios.safari.util.BrowserUtils
+import kotlinx.coroutines.launch
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -154,7 +155,7 @@ class SafariWebViewManager(
     fun getOrCreateWebView(tabId: String, isPrivate: Boolean, desktopMode: Boolean): GeckoView {
         webViews[tabId]?.let { return it }
         val session = sessions[tabId] ?: newSession(tabId, isPrivate, desktopMode).also { it.open(runtime) }
-        val view = GeckoView(context)
+        val view = PullGeckoView(context) { (scrollPositions[tabId] ?: 0) <= 0 }
         // Without the activity, GeckoView silently ignores printing
         view.setActivityContextDelegate { context }
         view.coverUntilFirstPaint(
@@ -187,6 +188,23 @@ class SafariWebViewManager(
         sessions[tabId] = session
         attach(session, tabId, isPrivate, desktopMode)
         return session
+    }
+
+    private val iconScope = kotlinx.coroutines.MainScope()
+    private val iconsAsked = HashSet<String>()
+
+    /** Private tabs only reuse icons already here: fetching one would leave the private session. */
+    private fun loadFavicon(tabId: String, url: String, isPrivate: Boolean) {
+        val host = BrowserUtils.extractHost(url)
+        val known = faviconsByHost[host]
+        if (known != null) faviconsByTab[tabId] = known else faviconsByTab.remove(tabId)
+        if (known != null || isPrivate || host.isBlank() || !iconsAsked.add(host)) return
+        iconScope.launch {
+            val icon = com.ios.safari.data.WebAppIcon.fetch(url) ?: return@launch
+            val small = Bitmap.createScaledBitmap(icon, 96, 96, true)
+            faviconsByHost[host] = small
+            if (BrowserUtils.extractHost(tabUrls[tabId].orEmpty()) == host) faviconsByTab[tabId] = small
+        }
     }
 
     private fun uaMode(desktop: Boolean) =
@@ -253,6 +271,7 @@ class SafariWebViewManager(
                 val url = tabUrls[tabId] ?: return
                 val title = tabTitles[tabId]?.takeIf { it.isNotBlank() } ?: BrowserUtils.formatDisplayDomain(url)
                 callbacks.onPageFinished(tabId, url, title, isPrivate)
+                loadFavicon(tabId, url, isPrivate)
                 webViews[tabId]?.postDelayed({ captureThumbnail(tabId) }, 300L)
             }
 

@@ -440,8 +440,14 @@ fun SafariBrowserApp(
                                 (wv.parent as? ViewGroup)?.removeView(wv)
                                 controller.webViewManager.ensureLoaded(activeTab.id, activeTab.url)
                                 // The glass does not sample the page: it is drawn on its own surface, for smooth scrolling
-                                android.widget.FrameLayout(ctx).also { holder ->
+                                androidx.swiperefreshlayout.widget.SwipeRefreshLayout(ctx).also { holder ->
                                     holder.addView(wv, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                                    holder.setOnChildScrollUpCallback { _, _ -> (wv as? com.ios.safari.engine.PullGeckoView)?.canPull != true }
+                                    val tabId = activeTab.id
+                                    holder.setOnRefreshListener {
+                                        controller.webViewManager.reload(tabId)
+                                        holder.isRefreshing = false
+                                    }
                                 }
                             },
                             update = { _ -> }

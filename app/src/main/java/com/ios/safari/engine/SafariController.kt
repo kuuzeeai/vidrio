@@ -436,6 +436,7 @@ class SafariController(
 
     private val vault = PasswordVault(context)
     var passwordOffer by mutableStateOf<PasswordOffer?>(null)
+    private var firstStepUser: Pair<String, String>? = null
     var passwords by mutableStateOf<List<SavedPassword>>(emptyList())
 
     override fun onPasswordMessage(tabId: String, origin: Uri, message: String, isPrivate: Boolean) {
@@ -445,13 +446,15 @@ class SafariController(
         val contents = vault.read() ?: return
         val known = PasswordRules.forHost(contents.passwords, host)
         when (data.optString("type")) {
+            // Two-step sign-ins send the name on a page before the password's
+            "user" -> if (!isPrivate) firstStepUser = host to data.optString("user")
             "focus" -> {
                 if (passwordOffer?.password != null) return
                 val strong = if (data.optBoolean("fresh") && !isPrivate) PasswordRules.strongPassword() else null
                 if (known.isNotEmpty() || strong != null) passwordOffer = PasswordOffer(tabId, host, saved = known, strong = strong)
             }
             "save" -> {
-                val user = data.optString("user")
+                val user = data.optString("user").ifEmpty { firstStepUser?.takeIf { it.first == host }?.second.orEmpty() }
                 val secret = data.optString("password")
                 if (isPrivate || secret.isEmpty() || host in contents.neverHosts) return
                 val same = known.firstOrNull { it.username == user }

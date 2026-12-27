@@ -29,7 +29,11 @@ object PasswordScripts {
             var last = '';
             function offer() {
                 var list = passwords(document).filter(function(p) { return p.value; });
-                if (!list.length) return;
+                if (!list.length) {
+                    var first = Array.prototype.filter.call(document.querySelectorAll('input[type=email], input[autocomplete~=username]'), function(e) { return visible(e) && e.value; })[0];
+                    if (first) send({ type: 'user', user: first.value });
+                    return;
+                }
                 var pw = list[list.length - 1], name = nameField(list[0]);
                 var key = (name ? name.value : '') + '\n' + pw.value;
                 if (key === last) return;
