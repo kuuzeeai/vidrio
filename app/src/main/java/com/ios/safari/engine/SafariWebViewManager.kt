@@ -273,6 +273,8 @@ class SafariWebViewManager(
                 callbacks.onPageFinished(tabId, url, title, isPrivate)
                 loadFavicon(tabId, url, isPrivate)
                 webViews[tabId]?.postDelayed({ captureThumbnail(tabId) }, 300L)
+                // Again once late images and entrance animations are drawn
+                webViews[tabId]?.postDelayed({ captureThumbnail(tabId) }, 2000L)
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
