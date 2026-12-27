@@ -726,7 +726,8 @@ fun IosInsetGroup(
     Column(modifier = modifier.fillMaxWidth()) {
         if (header != null) {
             Text(
-                text = header.uppercase(),
+                // Translate first: the table has the headers as written, not in capitals
+                text = com.ios.safari.ui.es(header).uppercase(),
                 style = SafariTypography.caption.copy(
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.5.sp

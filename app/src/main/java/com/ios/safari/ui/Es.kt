@@ -159,7 +159,9 @@ Privacy & Ad Blocker=Privacidad y bloqueo
 Privacy=Privacidad
 Prevent Cross-Site Tracking=Evitar rastreo entre sitios
 Upgrade HTTP to HTTPS=Usar HTTPS siempre
-Require Biometric Lock for Private=Bloquear privado con huella
+Require Biometric Lock for Private=Bloquear privado
+Made by GadgetCue=Hecho por GadgetCue
+Based on Safari for Android (MIT). An unofficial project, not made by or affiliated with Apple. Safari is a trademark of Apple Inc.=Basado en Safari for Android (MIT). Proyecto no oficial, sin relación con Apple. Safari es marca de Apple Inc.
 Fingerprint / Face Unlock=Huella o rostro
 Clear History and Website Data=Borrar historial y datos
 Close Tabs=Cerrar pestañas
@@ -217,7 +219,8 @@ private val patterns = listOf(
     Regex("""Close All (\d+) Tabs""") to "Cerrar las $1 pestañas",
     Regex("""Close (\d+) Tabs?""") to "Cerrar $1 pestañas",
     Regex("""Copy (\d+) Links""") to "Copiar $1 enlaces",
-    Regex("""Add Bookmarks for (\d+) Tabs""") to "Añadir $1 marcadores"
+    Regex("""Add Bookmarks for (\d+) Tabs""") to "Añadir $1 marcadores",
+    Regex("""Version (.+)""") to "Versión $1"
 )
 
 fun es(text: String): String = words[text]
