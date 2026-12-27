@@ -26,6 +26,10 @@
 -dontwarn androidx.webkit.**
 -keep class androidx.biometric.** { *; }
 
+# GeckoView calls into its classes from native code
+-keep class org.mozilla.** { *; }
+-dontwarn org.mozilla.**
+
 # Liquid glass (native blur bridge)
 -keep class com.example.liquidglass.** { *; }
 -keep class com.example.blur.** { *; }
