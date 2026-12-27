@@ -30,6 +30,10 @@
 -keep class org.mozilla.** { *; }
 -dontwarn org.mozilla.**
 
+# Crash reports must stay readable
+-dontobfuscate
+-keepattributes SourceFile,LineNumberTable
+
 # Liquid glass (native blur bridge)
 -keep class com.example.liquidglass.** { *; }
 -keep class com.example.blur.** { *; }

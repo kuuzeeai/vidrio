@@ -100,6 +100,7 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
+        com.ios.safari.util.CrashReport.install(this)
 
         controller = SafariController(
             context = this,

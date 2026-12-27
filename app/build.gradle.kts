@@ -11,11 +11,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.kuuzeeai.vidrio.gecko"
+        applicationId = "com.kuuzeeai.vidrio"
         ndk { abiFilters += "arm64-v8a" }
         minSdk = 26
         targetSdk = 35
-        versionCode = 46
+        versionCode = 47
         versionName = "0.9.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
