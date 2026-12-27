@@ -161,6 +161,98 @@ Prevent Cross-Site Tracking=Evitar rastreo entre sitios
 Upgrade HTTP to HTTPS=Usar HTTPS siempre
 Require Biometric Lock for Private=Bloquear privado
 Made by GadgetCue=Hecho por GadgetCue
+Ad Blocker Paused=Bloqueador en pausa
+Adaptive Dark works when Dark Mode is on=El modo oscuro adaptable funciona con el modo oscuro activado
+Add Favorite=Añadir favorito
+Add to Favorites=Añadir a Favoritos
+Added to Bookmarks=Añadido a marcadores
+Added to Favorites=Añadido a Favoritos
+Added to Reading List=Añadido a la lista de lectura
+After One Month=Después de un mes
+After One Week=Después de una semana
+All sites=Todos los sitios
+Allow notifications to use Notify Me=Permite las notificaciones para usar Avisarme
+Allow the microphone to search by voice=Permite el micrófono para buscar por voz
+Arranged by Title=Ordenadas por título
+Arranged by Website=Ordenadas por sitio
+Authentication required for Private Browsing=Identifícate para navegar en privado
+Choose File=Elegir archivo
+Cleared Recent Searches=Búsquedas recientes borradas
+Close All Private Tabs=Cerrar todas las privadas
+Closed all Private Tabs=Pestañas privadas cerradas
+Closed all tabs=Pestañas cerradas
+Could not unlock Private Tabs=No se pudo desbloquear privado
+Desktop Website Requested=Sitio de escritorio solicitado
+Distracting item hidden=Elemento ocultado
+Edit Bookmark=Editar marcador
+Flexible Feedback=Comentarios
+Hide Reader=Ocultar lector
+Hide Topic=Ocultar tema
+Hide item?=¿Ocultar elemento?
+History & Data Cleared=Historial y datos borrados
+Home Screen shortcuts not supported=No se admiten accesos en la pantalla de inicio
+Just now=Ahora mismo
+Listen to Page is unavailable=No se puede escuchar esta página
+Mobile Website Requested=Sitio móvil solicitado
+Moved tab to group=Pestaña movida al grupo
+New Group=Nuevo grupo
+No app can show downloads=Ninguna app puede mostrar las descargas
+No external app found=No hay app para abrirlo
+No pages to bookmark=No hay páginas para guardar
+No readable text found=No hay texto para leer
+No two tabs share a topic yet=Aún no hay pestañas con un tema común
+Notify Me turned off=Avisarme desactivado
+Open All=Abrir todas
+Open file=Abrir archivo
+Passwords could not be saved=No se pudo guardar la contraseña
+Paused for this website=En pausa en este sitio
+Picture in Picture isn’t available=Imagen en imagen no disponible
+Reader Unavailable on this page=Lector no disponible en esta página
+Remove Key=Quitar clave
+Remove from List=Quitar de la lista
+Request Mobile Website=Ver sitio móvil
+Restored hidden items=Elementos restaurados
+Save Key=Guardar clave
+Save and Turn On=Guardar y activar
+Saved for offline reading in Vidrio.=Guardado para leer sin conexión en Vidrio.
+Search Vidrio=Buscar en Vidrio
+Search or enter website=Busca o escribe un sitio
+Share file=Compartir archivo
+Share via=Compartir con
+Show Unread=Ver no leídos
+Something went wrong=Algo salió mal
+Start Page reset=Inicio restablecido
+Stop Download=Detener descarga
+Tab Actions=Acciones de pestaña
+Tap items to hide=Toca lo que quieras ocultar
+The file is no longer there=El archivo ya no está
+Unable to open file=No se pudo abrir el archivo
+Unable to share file=No se pudo compartir el archivo
+Unlock to continue=Desbloquea para continuar
+Updated Bookmark=Marcador actualizado
+Voice search needs a connection=La búsqueda por voz necesita conexión
+Voice search unavailable=Búsqueda por voz no disponible
+Website issue=Problema del sitio
+Wikipedia Featured=Destacado de Wikipedia
+Write One Yourself=Escribirla tú
+Balanced=Equilibrado
+Frosted=Esmerilado
+Condensed Light=Luz condensada
+Aurora Mint=Aurora menta
+Coral Reef=Arrecife coral
+Dusk Peaks=Cumbres al atardecer
+Lavender Dusk=Atardecer lavanda
+Ocean Glass=Vidrio océano
+Sunset Glow=Brillo del ocaso
+Warm Sand=Arena cálida
+Ads, pop-ups & trackers blocked in the last 7 days=Anuncios, ventanas y rastreadores bloqueados en 7 días
+Connection is Not Secure (HTTP)=Conexión no segura (HTTP)
+Connection is Secure (HTTPS)=Conexión segura (HTTPS)
+Didn’t catch that. Tap the mic to try again=No se entendió. Toca el micrófono para reintentar
+Site, or * for all sites=Sitio, o * para todos
+Verify it's you=Verifica que eres tú
+What should it do? For example, hide comments on this site=¿Qué debe hacer? Por ejemplo, ocultar los comentarios de este sitio
+You'll be told when this page changes=Te avisaré cuando cambie esta página
 Add Custom Blocked Domain=Bloquear un dominio
 Ads Blocked=Anuncios bloqueados
 Advertisement=Publicidad
@@ -287,7 +379,26 @@ private val patterns = listOf(
     Regex("""Close (\d+) Tabs?""") to "Cerrar $1 pestañas",
     Regex("""Copy (\d+) Links""") to "Copiar $1 enlaces",
     Regex("""Add Bookmarks for (\d+) Tabs""") to "Añadir $1 marcadores",
-    Regex("""Version (.+)""") to "Versión $1"
+    Regex("""Version (.+)""") to "Versión $1",
+    Regex("""Ad Blocker paused on (.+)""") to "Bloqueador en pausa en $1",
+    Regex("""Ad Blocker resumed on (.+)""") to "Bloqueador activo en $1",
+    Regex("""Adaptive Dark Mode disabled on (.+)""") to "Modo oscuro adaptable desactivado en $1",
+    Regex("""Adaptive Dark Mode enabled on (.+)""") to "Modo oscuro adaptable activado en $1",
+    Regex("""Added (\d+) Bookmarks""") to "$1 marcadores añadidos",
+    Regex("""Added (.+) to blocklist""") to "$1 añadido a bloqueados",
+    Regex("""Couldn't download (.+)""") to "No se pudo descargar $1",
+    Regex("""Downloaded (.+)""") to "Descargado: $1",
+    Regex("""Downloading (.+)""") to "Descargando $1",
+    Regex("""Find “(.+)”""") to "Buscar “$1”",
+    Regex("""In the last seven days, Vidrio has prevented (\d+) trackers from profiling you\.""") to "En los últimos siete días, Vidrio bloqueó $1 rastreadores.",
+    Regex("""Show Hidden Items \((\d+)\)""") to "Mostrar ocultos ($1)",
+    Regex("""Search (.+) or open website""") to "Busca en $1 o abre un sitio",
+    Regex("""On This Page \((\d+) match(es)?\)""") to "En esta página ($1)",
+    Regex("""Website issue: (.+)""") to "Problema del sitio: $1",
+    Regex(""""(.+)" would like to use your camera and microphone\.""") to "\"$1\" quiere usar la cámara y el micrófono.",
+    Regex(""""(.+)" would like to use your camera\.""") to "\"$1\" quiere usar la cámara.",
+    Regex(""""(.+)" would like to use your microphone\.""") to "\"$1\" quiere usar el micrófono.",
+    Regex(""""(.+)" would like to (.+)\.""") to "\"$1\" pide permiso para: $2."
 )
 
 fun es(text: String): String = words[text]
